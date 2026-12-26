@@ -1,4 +1,4 @@
-# Toolstemp — tools manifest
+# html-tools — tools manifest
 # Single source of truth for index.html. Edit this, then regenerate:
 #
 #     uv run scripts/build_index.py
@@ -8,10 +8,10 @@
 # keeps the index from rotting when you add a tool. Files are never moved or
 # renamed: the public URL is the filename.
 
-site_title = "Toolstemp · web-apps"
+site_title = "html-tools · web-apps"
 heading    = "Kleine web-apps"
 intro      = "Een verzameling losse, in-browser tools — gehost op GitHub Pages. Geen installatie, geen server, alles draait lokaal in je browser."
-github_url = "https://github.com/hopsakee/toolstemp"
+github_url = "https://github.com/Hopsakee/html-tools"
 footer     = "MIT License — Jelle de Jong — 2026"
 
 # The single highlighted tool (the one [[tool]] with featured = true) is rendered
