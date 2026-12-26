@@ -1,0 +1,549 @@
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>week-time-blocks</title>
+<style>
+  :root { --line:#e3e3e3; --ink:#222; --muted:#666; --bg:#fafafa; --hour:48px; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:14px/1.35 system-ui, -apple-system, "Segoe UI", sans-serif; color:var(--ink); background:var(--bg); }
+  header { display:flex; flex-wrap:wrap; gap:8px; align-items:center; padding:8px 12px; background:#fff; border-bottom:1px solid var(--line); position:sticky; top:0; z-index:20; }
+  header h1 { font-size:16px; margin:0 12px 0 0; }
+  button { font:inherit; padding:5px 10px; border:1px solid #bbb; border-radius:6px; background:#fff; cursor:pointer; }
+  button:hover { background:#f0f0f0; }
+  button.primary { background:#1f5fa8; color:#fff; border-color:#1f5fa8; }
+  button.danger { color:#a01818; border-color:#d39a9a; }
+  .spacer { flex:1; }
+  #status { font-size:12px; color:var(--muted); }
+  #status.dirty { color:#8a4b00; background:#fff1d6; border:1px solid #e8b765; border-radius:12px; padding:2px 9px; font-weight:600; }
+  main { display:flex; gap:12px; padding:12px; align-items:flex-start; }
+  #cal { flex:1; min-width:760px; background:#fff; border:1px solid var(--line); border-radius:8px; overflow:hidden; }
+  #head { display:grid; grid-template-columns:48px repeat(7,1fr); border-bottom:1px solid var(--line); background:#fff; }
+  #head div { padding:6px 4px; text-align:center; font-weight:600; border-left:1px solid var(--line); }
+  #head div:first-child { border-left:0; }
+  #head small { display:block; font-weight:400; color:var(--muted); }
+  #grid { display:grid; grid-template-columns:48px repeat(7,1fr); position:relative; user-select:none; -webkit-user-select:none; }
+  .times { position:relative; }
+  .times span { position:absolute; right:4px; font-size:11px; color:var(--muted); transform:translateY(-50%); }
+  .col { position:relative; border-left:1px solid var(--line); touch-action:none; cursor:crosshair;
+         background-image:linear-gradient(to bottom, var(--line) 1px, transparent 1px), linear-gradient(to bottom, #f3f3f3 1px, transparent 1px);
+         background-size:100% var(--hour), 100% calc(var(--hour) / 2); }
+  .col.sun { background-color:#fbf7ee; }
+  .item { position:absolute; left:2px; right:2px; border-radius:6px; padding:2px 5px; overflow:hidden; cursor:grab; font-size:12px; border:1px solid rgba(0,0,0,.25); touch-action:none; }
+  .item.blok { z-index:1; color:#111; }
+  .item.taak { z-index:3; left:28%; background:#fff; border:2px solid #222; box-shadow:0 1px 3px rgba(0,0,0,.25); padding-left:15px; }
+  .item .strip { position:absolute; left:0; top:0; bottom:0; width:10px; border-right:1px solid rgba(0,0,0,.3); }
+  .sleep { position:absolute; left:0; right:0; background:repeating-linear-gradient(135deg, rgba(60,70,110,.13) 0 6px, rgba(60,70,110,.06) 6px 12px); pointer-events:none; z-index:0; }
+  .sleep span { position:absolute; left:4px; bottom:2px; font-size:10px; color:#556; }
+  .warn { color:#a01818; }
+  .item.overlap { outline:2px dashed #c22; outline-offset:-2px; }
+  .item b { display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .item .meta { color:#333; font-size:11px; }
+  .item .handle { position:absolute; left:0; right:0; bottom:0; height:7px; cursor:ns-resize; }
+  .item.dragging { opacity:.75; z-index:10; cursor:grabbing; }
+  .ghost { position:absolute; left:2px; right:2px; background:rgba(31,95,168,.25); border:1px dashed #1f5fa8; border-radius:6px; z-index:5; pointer-events:none; }
+  aside { width:300px; flex:none; background:#fff; border:1px solid var(--line); border-radius:8px; padding:10px 12px; position:sticky; top:60px; max-height:calc(100vh - 72px); overflow:auto; }
+  aside h2 { font-size:13px; margin:12px 0 4px; text-transform:uppercase; letter-spacing:.04em; color:var(--muted); }
+  aside h2:first-child { margin-top:0; }
+  table { border-collapse:collapse; width:100%; }
+  td { padding:2px 0; vertical-align:top; }
+  td.n { text-align:right; font-variant-numeric:tabular-nums; white-space:nowrap; padding-left:8px; }
+  .sw { display:inline-block; width:10px; height:10px; border-radius:2px; margin-right:5px; border:1px solid rgba(0,0,0,.2); }
+  .hint { color:var(--muted); font-size:12px; }
+  dialog { border:1px solid #999; border-radius:10px; padding:16px; width:min(520px, 94vw); }
+  dialog::backdrop { background:rgba(0,0,0,.35); }
+  dialog h3 { margin:0 0 10px; }
+  .row { display:flex; gap:10px; align-items:center; margin:8px 0; flex-wrap:wrap; }
+  .row > label.k { width:80px; color:var(--muted); flex:none; }
+  input[type=text], input[type=time], select, textarea { font:inherit; padding:4px 6px; border:1px solid #bbb; border-radius:6px; }
+  input[type=text] { flex:1; min-width:0; }
+  .chips { display:flex; flex-wrap:wrap; gap:6px; flex:1; }
+  .chips label { border:1px solid #bbb; border-radius:14px; padding:2px 9px; cursor:pointer; font-size:13px; }
+  .chips input { display:none; }
+  .chips label:has(input:checked) { background:#1f5fa8; color:#fff; border-color:#1f5fa8; }
+  .btns { display:flex; gap:8px; margin-top:14px; }
+  textarea { width:100%; height:260px; font:12px/1.3 ui-monospace, Menlo, monospace; }
+  .lst input[type=text] { flex:none; }
+  .lst .id { width:60px; } .lst .nm { width:250px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>week-time-blocks</h1>
+  <button id="bNew" class="primary">+ Nieuw</button>
+  <button id="bUndo" title="Ctrl+Z">Ongedaan maken</button>
+  <button id="bLists">Instellingen</button>
+  <button id="bMode" title="Wissel tussen kleuren per domein en kleuren per goal"></button>
+  <span class="spacer"></span>
+  <span id="status" role="status"></span>
+  <button id="bShare" class="primary">Exporteren</button>
+  <button id="bImport">Importeren</button>
+  <button id="bClear" class="danger">Alles wissen</button>
+</header>
+<main>
+  <div id="cal">
+    <div id="head"></div>
+    <div id="grid"></div>
+  </div>
+  <aside id="side"></aside>
+</main>
+
+<dialog id="dItem">
+  <form method="dialog" id="fItem">
+    <h3 id="dTitle">Blok</h3>
+    <div class="row"><label class="k">Soort</label>
+      <div class="chips">
+        <label><input type="radio" name="kind" value="blok"> Blok (taken plan ik erin)</label>
+        <label><input type="radio" name="kind" value="taak"> Vaste taak</label>
+      </div></div>
+    <div class="row"><label class="k">Titel</label><input type="text" id="iTitle" placeholder="bijv. Werk, of Sporten"></div>
+    <div class="row"><label class="k">Wanneer</label>
+      <select id="iDay"></select>
+      <input type="time" id="iStart" step="900"> tot <input type="time" id="iEnd" step="900"></div>
+    <div class="row"><label class="k">Domeinen</label><div class="chips" id="iDomains"></div></div>
+    <div class="row"><label class="k">Goals</label><div class="chips" id="iGoals"></div></div>
+    <div class="row"><label class="k">Ook op</label><div class="chips" id="iAlso"></div></div>
+    <div class="hint">Blok: welke domeinen en/of goals mogen erin. Niets aangevinkt = alles mag. "Ook op" zet een kopie op die dagen.</div>
+    <div class="btns">
+      <button type="button" id="iDel" class="danger">Verwijderen</button>
+      <span class="spacer"></span>
+      <button type="button" id="iCancel">Annuleren</button>
+      <button type="submit" class="primary">Opslaan</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="dShare">
+  <h3 id="shTitle">Exporteren</h3>
+  <div class="hint" id="shHint"></div>
+  <div class="row" id="shFileRow"><button type="button" id="shPick" class="primary">Kies een JSON-bestand…</button> <span class="hint">of plak de tekst hieronder</span></div>
+  <input type="file" id="shFile" accept=".json,application/json" hidden>
+  <textarea id="shText" spellcheck="false" aria-label="JSON"></textarea>
+  <div class="btns">
+    <button type="button" id="shCopy">Kopiëren</button>
+    <button type="button" id="shDown" class="primary">Opslaan als bestand</button>
+    <button type="button" id="shLoad">Geplakte tekst inladen</button>
+    <span class="spacer"></span>
+    <button type="button" id="shClose">Sluiten</button>
+  </div>
+</dialog>
+
+<dialog id="dLists">
+  <h3>Instellingen</h3>
+  <h4>Slaap, elke dag</h4>
+  <div class="row"><input type="time" id="sStart" aria-label="Slaap begint"> tot <input type="time" id="sEnd" aria-label="Slaap eindigt"> <span class="hint">twee gelijke tijden = geen slaaptijd tonen</span></div>
+  <h4>Domeinen</h4><div id="lDomains" class="lst"></div><button type="button" id="lAddD">+ domein</button>
+  <h4>Goals</h4><div id="lGoals" class="lst"></div><button type="button" id="lAddG">+ goal</button>
+  <div class="btns"><span class="spacer"></span><button type="button" id="lCancel">Annuleren</button><button type="button" id="lSave" class="primary">Opslaan</button></div>
+</dialog>
+
+<script>
+"use strict";
+const DAYS = ["Maandag","Dinsdag","Woensdag","Donderdag","Vrijdag","Zaterdag","Zondag"];
+const T0 = 5*60, T1 = 24*60, SNAP = 15, PXM = 48/60;   // zichtbaar 05:00-24:00, 48px per uur
+const KEY = "week-time-blocks-v1", KEY_SAVED = KEY + "-saved";
+const SLEEP_DEFAULT = { start:23*60, end:7*60 };   // in te stellen bij Instellingen
+const DOMAIN_COLORS = ["#c9b6e8","#a9dba4","#9cc7f0","#f4d58a","#f3ab9a","#8fd3c8","#d9b99b","#b7b7b7"];
+const GOAL_COLORS = ["#8fd3c8","#f2a6c4","#b9c0f5","#f6c98b","#c5e08a","#d9b99b","#e6a3e0","#9bd0e8","#f0e27a","#b7b7b7","#f29f9f","#a8d8a8"];
+let state, savedContent;   // gevuld onderaan, als alle hulpfuncties er zijn
+let undo = [];
+let editing = null;      // item in de dialoog; zonder id als het nog niet bestaat
+
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const hm = m => String(Math.floor(m/60)).padStart(2,"0") + ":" + String(m%60).padStart(2,"0");
+const hrs = m => (m/60).toLocaleString("nl-NL", {maximumFractionDigits:2});
+const snap = m => Math.round(m/SNAP)*SNAP;
+const clamp = (v,a,b) => Math.max(a, Math.min(b, v));
+const uid = () => Math.random().toString(36).slice(2,9);
+
+function okColor(c, fallback) { return /^#[0-9a-f]{6}$/i.test(c) ? c : fallback; }   // kleuren komen ook uit geïmporteerde bestanden
+function normalize(s) {   // maakt ook een oudere export of opslag compleet
+  return {
+    domains: (s.domains || []).map(d => ({ id:String(d.id), name:String(d.name||""), color:okColor(d.color, "#dddddd") })),
+    goals: (s.goals || []).map((g,i) => ({ id:String(g.id), name:String(g.name||""), color:okColor(g.color, GOAL_COLORS[i % GOAL_COLORS.length]) })),
+    colorMode: s.colorMode === "goal" ? "goal" : "domain",
+    sleep: s.sleep || SLEEP_DEFAULT,
+    items: (s.items || []).map(i => ({ id:String(i.id || uid()), kind:i.kind === "taak" ? "taak" : "blok", title:String(i.title||""),
+      day:clamp(Math.trunc(+i.day)||0,0,6), start:i.start, end:i.end, domains:(i.domains || []).map(String), goals:(i.goals || []).map(String) }))
+  };
+}
+function load() {
+  try { const s = JSON.parse(localStorage.getItem(KEY)); if (s && Array.isArray(s.items)) return normalize(s); } catch(e) {}
+  return normalize({});
+}
+function save() { try { localStorage.setItem(KEY, JSON.stringify(state)); } catch(e) {} }
+function mutate(fn) { undo.push(JSON.stringify(state)); if (undo.length > 100) undo.shift(); fn(); save(); render(); }
+
+// ---------- niet-opgeslagen wijzigingen ----------
+// "Opgeslagen" betekent: gelijk aan het laatst opgeslagen of geladen bestand. De browser
+// onthoudt de week ook zonder bestand. De kleurknop is weergave en telt niet als wijziging.
+function content(s) {
+  const items = s.items.map(i => [i.id, i.kind, i.title, i.day, i.start, i.end, i.domains, i.goals]);
+  return JSON.stringify([s.sleep.start, s.sleep.end, s.domains.map(d => [d.id, d.name, d.color]), s.goals.map(g => [g.id, g.name, g.color]),
+                         items.sort((a,b) => a[0] < b[0] ? -1 : 1)]);
+}
+function loadSaved() { try { return content(normalize(JSON.parse(localStorage.getItem(KEY_SAVED)) || {})); } catch(e) { return EMPTY; } }
+function markSaved(json) { savedContent = content(JSON.parse(json)); try { localStorage.setItem(KEY_SAVED, json); } catch(e) {} renderStatus(); }
+function renderStatus() {
+  const now = content(state), dirty = now !== savedContent, empty = now === EMPTY;
+  $("status").className = dirty ? "dirty" : "";
+  $("status").textContent = dirty ? "● Niet-opgeslagen wijzigingen" : empty ? "" : "✓ Opgeslagen in bestand";
+  $("status").title = dirty ? "Deze week staat in je browser, maar nog niet in een bestand. Klik op Exporteren om op te slaan." : "";
+  document.title = (dirty ? "● " : "") + "week-time-blocks";
+}
+
+// ---------- tekenen ----------
+function itemColor(it, dir) {   // alle kleuren van het blok of de taak, in gelijke banen
+  const byGoal = state.colorMode === "goal";
+  const list = byGoal ? state.goals : state.domains, ids = byGoal ? it.goals : it.domains;
+  const cs = ids.map(id => (list.find(d => d.id === id) || {}).color).filter(Boolean);
+  if (!cs.length) return "#e2e2e2";
+  if (cs.length === 1) return cs[0];
+  const step = 100/cs.length;
+  return `linear-gradient(${dir},` + cs.map((c,i) => `${c} ${i*step}%, ${c} ${(i+1)*step}%`).join(",") + ")";
+}
+const tagText = it => [...it.domains, ...it.goals].join(" · ");
+function label(it) {
+  return it.title || tagText(it) || (it.kind === "taak" ? "Vaste taak" : "Blok");
+}
+function overlaps(a, b) { return a.day === b.day && a.start < b.end && b.start < a.end; }
+
+function render() {
+  const dayTot = DAYS.map((_, d) => unionMin(state.items.filter(i => i.day === d)));
+  $("head").innerHTML = "<div></div>" + DAYS.map((n,d) => `<div>${n}<small>${hrs(dayTot[d])} u</small></div>`).join("");
+  const g = $("grid");
+  g.style.height = (T1-T0)*PXM + "px";
+  let h = '<div class="times">';
+  for (let m = T0; m <= T1; m += 60) h += `<span style="top:${(m-T0)*PXM}px">${m===T0?"":hm(m)}</span>`;
+  h += "</div>";
+  for (let d = 0; d < 7; d++) {
+    h += `<div class="col${d===6?" sun":""}" data-day="${d}">`;
+    for (const [a, b] of sleepParts()) {
+      const top = Math.max(a, T0);
+      if (b <= top) continue;
+      const text = a <= T0 ? "slaap tot " + hm(b) : b < T1 ? `slaap ${hm(a)}–${hm(b)}` : "";
+      h += `<div class="sleep" style="top:${(top-T0)*PXM}px;height:${(b-top)*PXM}px"><span>${text}</span></div>`;
+    }
+    for (const it of state.items.filter(i => i.day === d)) {
+      const ov = it.kind === "blok" && state.items.some(o => o !== it && o.kind === "blok" && overlaps(o, it));
+      const tags = tagText(it);
+      const bg = it.kind === "blok" ? `background:${itemColor(it, "90deg")};` : "";
+      const strip = it.kind === "taak" ? `<div class="strip" style="background:${itemColor(it, "180deg")}"></div>` : "";
+      h += `<div class="item ${it.kind}${ov?" overlap":""}" data-id="${esc(it.id)}" title="${esc(label(it))} ${hm(it.start)}–${hm(it.end)}"
+             style="top:${(it.start-T0)*PXM}px;height:${(it.end-it.start)*PXM}px;${bg}">
+             ${strip}<b>${esc(label(it))}</b><span class="meta">${hm(it.start)}–${hm(it.end)}${it.title && tags ? " · " + esc(tags) : ""}</span>
+             <div class="handle"></div></div>`;
+    }
+    h += "</div>";
+  }
+  g.innerHTML = h;
+  $("bMode").textContent = state.colorMode === "goal" ? "Kleur: goal" : "Kleur: domein";
+  renderSide();
+  renderStatus();
+}
+
+function unionMin(items) {   // minuten per week, zonder dubbeltelling
+  let tot = 0;
+  for (let d = 0; d < 7; d++) {
+    const iv = items.filter(i => i.day === d).map(i => [i.start, i.end]).sort((a,b) => a[0]-b[0]);
+    let end = -1;
+    for (const [s,e] of iv) { if (s > end) { tot += e-s; end = e; } else if (e > end) { tot += e-end; end = e; } }
+  }
+  return tot;
+}
+function alloc(key) {   // minuten per domein of goal; elke minuut wordt precies één keer verdeeld
+  // Een vaste taak gaat voor op het blok waar hij in ligt. Heeft een blok of taak
+  // meer domeinen (of goals), dan krijgt elk een gelijk deel van de tijd.
+  const out = { _none: 0 };
+  for (let d = 0; d < 7; d++) {
+    const its = state.items.filter(i => i.day === d);
+    if (!its.length) continue;
+    const lo = Math.min(...its.map(i => i.start)), hi = Math.max(...its.map(i => i.end));
+    for (let m = lo; m < hi; m++) {
+      let own = its.filter(i => i.kind === "taak" && i.start <= m && m < i.end);
+      if (!own.length) own = its.filter(i => i.start <= m && m < i.end);
+      for (const it of own) {
+        const ids = it[key], share = 1 / own.length;
+        if (!ids.length) out._none += share;
+        else for (const id of ids) out[id] = (out[id] || 0) + share / ids.length;
+      }
+    }
+  }
+  return out;
+}
+function sleepParts() {   // de slaaptijd als stukken binnen één dag; over middernacht heen zijn dat er twee
+  const { start, end } = state.sleep;
+  return (start > end ? [[0, end], [start, 1440]] : [[start, end]]).filter(([a, b]) => b > a);
+}
+const sleepWeek = () => 7 * sleepParts().reduce((sum, [a, b]) => sum + b - a, 0);
+function sleepPlanned() {   // minuten die in de slaaptijd zijn ingedeeld
+  return unionMin(state.items.flatMap(i => sleepParts()
+    .map(([a, b]) => ({ day:i.day, start:Math.max(i.start, a), end:Math.min(i.end, b) }))
+    .filter(x => x.end > x.start)));
+}
+function totals() {
+  const planned = unionMin(state.items), inSleep = sleepPlanned(), slept = sleepWeek(), awake = 168*60 - slept;
+  return { planned, inSleep, slept, awake, free: awake - planned + inSleep };
+}
+function allocTable(key, list, one, many) {
+  const mins = alloc(key);
+  const row = (color, text, m) => `<tr><td><span class="sw" style="background:${color}"></span>${esc(text)}</td><td class="n">${m ? hrs(m) + " u" : "–"}</td></tr>`;
+  return `<h2>Per ${one}</h2><table>` + list.map(x => row(x.color, x.id + " " + x.name, mins[x.id])).join("")
+    + (mins._none ? row("#e2e2e2", "zonder " + one, mins._none) : "")
+    + (list.length ? "" : `<tr><td class="hint">nog geen ${many}</td></tr>`) + "</table>";
+}
+function renderSide() {
+  const { planned, inSleep, slept, awake, free } = totals();
+  let h = `<h2>Totaal</h2><table>
+    <tr><td>Slaap (${hm(state.sleep.start)}–${hm(state.sleep.end)})</td><td class="n">${hrs(slept)} u</td></tr>
+    <tr><td>Wakker</td><td class="n">${hrs(awake)} u</td></tr>
+    <tr><td>Ingedeeld</td><td class="n">${hrs(planned)} u</td></tr>
+    <tr><td>Wakker en niet ingedeeld</td><td class="n">${hrs(free)} u</td></tr>
+    ${inSleep ? `<tr class="warn"><td>Ingedeeld in slaaptijd</td><td class="n">${hrs(inSleep)} u</td></tr>` : ""}</table>`;
+  h += allocTable("domains", state.domains, "domein", "domeinen") + allocTable("goals", state.goals, "goal", "goals");
+  const tasks = state.items.filter(i => i.kind === "taak").sort((a,b) => a.day-b.day || a.start-b.start);
+  h += `<h2>Vaste taken (${hrs(tasks.reduce((s,t) => s+t.end-t.start, 0))} u)</h2><table>`;
+  for (const t of tasks) h += `<tr><td>${esc(label(t))}</td><td class="n">${DAYS[t.day].slice(0,2)} ${hm(t.start)}</td></tr>`;
+  if (!tasks.length) h += '<tr><td class="hint">nog geen</td></tr>';
+  h += "</table>";
+  h += `<p class="hint">Een blok met meer domeinen of goals verdeelt zijn tijd gelijk daarover. De tijd van een vaste taak telt bij de taak, niet bij het blok waar hij in ligt. De domeinen tellen samen op tot "Ingedeeld"; de goals ook. Rode stippellijn: twee blokken overlappen.</p>
+        <p class="hint">Maak je eigen domeinen en goals met de knop "Instellingen", of importeer een bestand. Ze gaan mee in de export.</p>
+        <p class="hint">Sleep in een lege dag om iets te maken. Sleep een blok om het te verplaatsen, de onderrand om het langer of korter te maken, klik om het te wijzigen.</p>`;
+  $("side").innerHTML = h;
+}
+
+// ---------- slepen ----------
+let drag = null;
+const grid = $("grid");
+function colAt(x) {
+  const cols = [...grid.querySelectorAll(".col")];
+  for (const c of cols) { const r = c.getBoundingClientRect(); if (x >= r.left && x < r.right) return c; }
+  const r0 = cols[0].getBoundingClientRect();
+  return x < r0.left ? cols[0] : cols[6];
+}
+function minAt(col, y) { return clamp(snap((y - col.getBoundingClientRect().top)/PXM + T0), T0, T1); }
+
+grid.addEventListener("pointerdown", e => {
+  if (e.button !== 0) return;
+  const el = e.target.closest(".item");
+  const col = e.target.closest(".col");
+  if (!col) return;
+  if (el) {
+    const it = state.items.find(i => i.id === el.dataset.id);
+    drag = { mode: e.target.classList.contains("handle") ? "resize" : "move", it, el, x0:e.clientX, y0:e.clientY,
+             grab: minAt(col, e.clientY) - it.start, moved:false, day:it.day, start:it.start, end:it.end };
+  } else {
+    const m = minAt(col, e.clientY);
+    const ghost = document.createElement("div"); ghost.className = "ghost"; col.appendChild(ghost);
+    drag = { mode:"new", col, day:+col.dataset.day, a:m, start:m, end:m, ghost, moved:false, y0:e.clientY, x0:e.clientX };
+  }
+  grid.setPointerCapture(e.pointerId);
+  e.preventDefault();
+});
+grid.addEventListener("pointermove", e => {
+  if (!drag) return;
+  if (!drag.moved && Math.abs(e.clientX-drag.x0) + Math.abs(e.clientY-drag.y0) < 5) return;
+  drag.moved = true;
+  if (drag.mode === "new") {
+    const m = minAt(drag.col, e.clientY);
+    drag.start = Math.min(drag.a, m); drag.end = Math.max(drag.a, m);
+    drag.ghost.style.top = (drag.start-T0)*PXM + "px"; drag.ghost.style.height = (drag.end-drag.start)*PXM + "px";
+  } else if (drag.mode === "move") {
+    const col = colAt(e.clientX), len = drag.it.end - drag.it.start;
+    drag.day = +col.dataset.day;
+    drag.start = clamp(minAt(col, e.clientY) - drag.grab, T0, T1-len); drag.end = drag.start + len;
+    if (drag.el.parentNode !== col) col.appendChild(drag.el);
+    drag.el.classList.add("dragging");
+    drag.el.style.top = (drag.start-T0)*PXM + "px";
+  } else {
+    const col = drag.el.parentNode;
+    drag.end = Math.max(drag.it.start + SNAP, minAt(col, e.clientY));
+    drag.el.style.height = (drag.end-drag.it.start)*PXM + "px";
+  }
+});
+grid.addEventListener("pointerup", e => {
+  if (!drag) return;
+  const d = drag; drag = null;
+  if (d.mode === "new") {
+    d.ghost.remove();
+    let s = d.start, en = d.end;
+    if (en - s < SNAP) { en = Math.min(s + 60, T1); s = en - 60; }
+    openNew(d.day, s, en);
+  } else if (!d.moved) {
+    openItem(d.it);
+  } else {
+    mutate(() => { d.it.day = d.day; d.it.start = d.start; d.it.end = d.end; });
+  }
+});
+grid.addEventListener("pointercancel", () => { drag = null; render(); });
+
+// ---------- dialoog blok / taak ----------
+function chips(el, list, sel, name, fmt) {
+  el.innerHTML = list.map(x => `<label title="${esc(x.name||"")}"><input type="checkbox" name="${name}" value="${esc(x.id)}"${sel.includes(x.id)?" checked":""}> ${esc(fmt(x))}</label>`).join("") || '<span class="hint">nog geen; maak ze bij "Instellingen"</span>';
+}
+const openNew = (day, start, end) => openItem({ kind:"blok", title:"", day, start, end, domains:[], goals:[] });
+function openItem(it) {
+  editing = it;
+  $("dTitle").textContent = it.id ? "Wijzigen" : "Nieuw";
+  $("fItem").elements.kind.value = it.kind;
+  $("iTitle").value = it.title;
+  $("iDay").innerHTML = DAYS.map((n,i) => `<option value="${i}"${i===it.day?" selected":""}>${n}</option>`).join("");
+  $("iStart").value = hm(it.start); $("iEnd").value = hm(it.end % 1440);
+  chips($("iDomains"), state.domains, it.domains, "dom", x => x.id + " " + x.name);
+  chips($("iGoals"), state.goals, it.goals, "goal", x => x.id);
+  chips($("iAlso"), DAYS.map((n,i) => ({id:String(i), name:n})), [], "also", x => x.name.slice(0,2));
+  $("iDel").style.visibility = it.id ? "visible" : "hidden";
+  $("dItem").showModal();
+  $("iTitle").focus();
+}
+const toMin = v => { const [h,m] = v.split(":").map(Number); return h*60 + m; };
+$("fItem").addEventListener("submit", e => {
+  e.preventDefault();
+  const it = editing;
+  const s = toMin($("iStart").value || "09:00"), en = toMin($("iEnd").value || "10:00") || 1440;   // 00:00 als einde is middernacht
+  if (en <= s) { alert("De eindtijd moet na de begintijd liggen."); return; }
+  const f = new FormData($("fItem"));
+  const upd = { kind: f.get("kind"), title: $("iTitle").value.trim(), day:+$("iDay").value, start:s, end:en, domains: f.getAll("dom"), goals: f.getAll("goal") };
+  const also = f.getAll("also").map(Number).filter(d => d !== upd.day);
+  mutate(() => {
+    if (it.id) Object.assign(state.items.find(i => i.id === it.id), upd);
+    for (const d of it.id ? also : [upd.day, ...also]) state.items.push({ id:uid(), ...upd, day:d });
+  });
+  $("dItem").close();
+});
+$("iCancel").onclick = () => $("dItem").close();
+$("iDel").onclick = () => { mutate(() => { state.items = state.items.filter(i => i.id !== editing.id); }); $("dItem").close(); };
+$("bNew").onclick = () => openNew(0, 9*60, 10*60);
+function doUndo() { if (!undo.length) return; state = JSON.parse(undo.pop()); save(); render(); }
+$("bUndo").onclick = doUndo;
+$("bMode").onclick = () => { state.colorMode = state.colorMode === "goal" ? "domain" : "goal"; save(); render(); };
+document.addEventListener("keydown", e => { if ((e.ctrlKey || e.metaKey) && e.key === "z" && !document.querySelector("dialog[open]")) { e.preventDefault(); doUndo(); } });
+$("bClear").onclick = () => { if (confirm("Alle blokken en vaste taken wissen? Domeinen en goals blijven staan.")) mutate(() => { state.items = []; }); };
+
+// ---------- delen / importeren ----------
+function exportObj() {
+  const h2 = m => +(m/60).toFixed(2);
+  const per = (key, list) => { const o = alloc(key); return Object.fromEntries([...list.map(x => [x.id, h2(o[x.id]||0)]), ["none", h2(o._none)]]); };
+  const { planned, inSleep, slept, free } = totals();
+  return {
+    version: 2, exported: new Date().toISOString(), colorMode: state.colorMode,
+    domains: state.domains, goals: state.goals,
+    sleep: { start: hm(state.sleep.start), end: hm(state.sleep.end) },
+    items: [...state.items].sort((a,b) => a.day-b.day || a.start-b.start).map(i => ({
+      id:i.id, kind:i.kind, title:i.title, day:i.day, dayName:DAYS[i.day], start:hm(i.start), end:hm(i.end), domains:i.domains, goals:i.goals })),
+    totals: { split: "evenredig", sleepHours: h2(slept), plannedHours: h2(planned), plannedInSleepHours: h2(inSleep), awakeUnplannedHours: h2(free),
+              perDomain: per("domains", state.domains), perGoal: per("goals", state.goals) }
+  };
+}
+function openShare(importing) {
+  $("shTitle").textContent = importing ? "Importeren" : "Exporteren";
+  $("shHint").textContent = importing
+    ? "Dit vervangt de blokken, taken, domeinen, goals en slaaptijd die er nu staan. Ongedaan maken werkt."
+    : "De export bevat je blokken en vaste taken, je domeinen, goals en slaaptijd, en de totalen. Opslaan als bestand telt als opgeslagen; kopiëren niet.";
+  $("shText").value = importing ? "" : JSON.stringify(exportObj(), null, 1);
+  $("shText").readOnly = !importing;
+  $("shFileRow").style.display = $("shLoad").style.display = importing ? "" : "none";
+  $("shCopy").style.display = $("shDown").style.display = importing ? "none" : "";
+  $("dShare").showModal();
+}
+$("bShare").onclick = () => openShare(false);
+$("bImport").onclick = () => openShare(true);
+$("shClose").onclick = () => $("dShare").close();
+$("shCopy").onclick = async () => {
+  const t = $("shText"); t.select();
+  try { await navigator.clipboard.writeText(t.value); } catch(e) { document.execCommand("copy"); }
+  $("shCopy").textContent = "Gekopieerd"; setTimeout(() => $("shCopy").textContent = "Kopiëren", 1500);
+};
+$("shDown").onclick = async () => {
+  const text = $("shText").value, snapshot = JSON.stringify(state);
+  const name = `week-time-blocks_${new Date().toLocaleDateString("sv")}.json`;   // Zweeds formaat = JJJJ-MM-DD in lokale tijd
+  if (window.showSaveFilePicker) {   // Chrome en Edge: we weten zeker of het bestand er staat
+    try {
+      const fh = await showSaveFilePicker({ suggestedName:name, types:[{ description:"JSON", accept:{"application/json":[".json"]} }] });
+      const w = await fh.createWritable(); await w.write(text); await w.close();
+    } catch(e) { if (e.name !== "AbortError") alert("Opslaan is niet gelukt: " + e.message); return; }
+  } else {   // andere browsers: gewone download
+    const a = document.createElement("a"), url = URL.createObjectURL(new Blob([text], {type:"application/json"}));
+    a.href = url; a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(url), 10000);
+  }
+  markSaved(snapshot);
+  $("dShare").close();
+};
+function parseImport(text) {   // gooit een fout als de tekst geen bruikbare export is
+  const o = JSON.parse(text);
+  if (!o || !Array.isArray(o.items)) throw new Error("er staan geen items in");
+  const t = v => typeof v === "number" ? v : toMin(String(v));
+  const items = o.items.map((i, n) => {
+    const start = t(i.start), end = t(i.end) || 1440;   // 00:00 als einde is middernacht
+    if (!(start >= 0 && start < end && end <= 1440)) throw new Error(`item ${n+1} heeft geen geldige begin- en eindtijd`);
+    return { ...i, start, end };
+  });
+  const sleep = o.sleep ? { start:t(o.sleep.start), end:t(o.sleep.end) } : state.sleep;
+  if (![sleep.start, sleep.end].every(m => m >= 0 && m < 1440)) throw new Error("de slaaptijd is niet geldig");
+  return normalize({ sleep, domains:o.domains || state.domains, goals:o.goals || state.goals, items, colorMode:o.colorMode || state.colorMode });
+}
+function importText(text, fromFile) {
+  let next;
+  try { next = parseImport(text); }
+  catch(e) { alert("Dit kan ik niet lezen als export van week-time-blocks: " + e.message); return; }
+  mutate(() => { state = next; });
+  if (fromFile) markSaved(JSON.stringify(state));
+  $("dShare").close();
+}
+$("shLoad").onclick = () => importText($("shText").value, false);
+$("shPick").onclick = () => $("shFile").click();
+$("shFile").onchange = async e => {
+  const f = e.target.files[0];
+  if (!f) return;
+  const text = await f.text();
+  e.target.value = "";   // zodat hetzelfde bestand nog een keer kan
+  importText(text, true);
+};
+
+// ---------- instellingen: slaap, domeinen en goals ----------
+const rowHtml = (x, old) => `<div class="row" data-old="${esc(old)}"><input type="text" class="id" value="${esc(x.id)}" placeholder="id"><input type="text" class="nm" value="${esc(x.name)}" placeholder="naam"><input type="color" value="${esc(x.color)}"><button type="button" class="danger rm">×</button></div>`;
+function readRows(el) {
+  return [...el.querySelectorAll(".row")].map(r => ({ old:r.dataset.old, id:r.querySelector(".id").value.trim(),
+    name:r.querySelector(".nm").value.trim(), color:r.querySelector("input[type=color]").value }));
+}
+function addRow(el, prefix, colors) {
+  const rows = readRows(el), used = new Set(rows.flatMap(r => [r.id, r.old]));
+  let n = 1; while (used.has(prefix + n)) n++;
+  el.insertAdjacentHTML("beforeend", rowHtml({ id:prefix + n, name:"", color:colors[rows.length % colors.length] }, ""));
+  el.lastElementChild.querySelector(".nm").focus();
+}
+$("bLists").onclick = () => {
+  $("sStart").value = hm(state.sleep.start); $("sEnd").value = hm(state.sleep.end);
+  $("lDomains").innerHTML = state.domains.map(d => rowHtml(d, d.id)).join("");
+  $("lGoals").innerHTML = state.goals.map(g => rowHtml(g, g.id)).join("");
+  $("dLists").showModal();
+};
+$("dLists").addEventListener("click", e => { if (e.target.classList.contains("rm")) e.target.closest(".row").remove(); });
+$("lAddD").onclick = () => addRow($("lDomains"), "d", DOMAIN_COLORS);
+$("lAddG").onclick = () => addRow($("lGoals"), "G", GOAL_COLORS);
+$("lCancel").onclick = () => $("dLists").close();
+$("lSave").onclick = () => {
+  const ds = readRows($("lDomains")), gs = readRows($("lGoals"));
+  for (const l of [ds, gs])
+    if (l.some(x => !x.id) || new Set(l.map(x => x.id)).size < l.length) { alert("Elk domein en elke goal heeft een eigen, uniek id nodig."); return; }
+  if (!$("sStart").value || !$("sEnd").value) { alert("Vul bij slaap een begin- en eindtijd in."); return; }
+  const strip = l => l.map(({ id, name, color }) => ({ id, name, color }));
+  const newIds = l => { const m = new Map(l.filter(x => x.old).map(x => [x.old, x.id])); return ids => ids.filter(x => m.has(x)).map(x => m.get(x)); };
+  const dIds = newIds(ds), gIds = newIds(gs);
+  mutate(() => {
+    state.sleep = { start:toMin($("sStart").value), end:toMin($("sEnd").value) };
+    state.domains = strip(ds); state.goals = strip(gs);
+    for (const it of state.items) { it.domains = dIds(it.domains); it.goals = gIds(it.goals); }
+  });
+  $("dLists").close();
+};
+
+const EMPTY = content(normalize({}));
+state = load();
+savedContent = loadSaved();
+render();
+</script>
+</body>
+</html>
