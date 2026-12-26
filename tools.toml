@@ -126,3 +126,10 @@ title       = "Bodemgebruik NL"
 icon        = "🌾"
 category    = "tools"
 description = "Waar ligt Nederland onder? Bebouwing, wegen, landbouw, natuur en water van 1985 tot 2022, plus de jaarlijkse landbouwgrond, gewassen, bedrijven en vee tot 2026. Absoluut, als aandeel, per inwoner of per huishouden. Alleen officiële CBS-reeksen, met methodebreuken zichtbaar."
+
+[[tool]]
+file        = "util-week-time-blocks.html"
+title       = "week-time-blocks"
+icon        = "🗓️"
+category    = "tools"
+description = "Teken je ideale week: sleep blokken en vaste taken in een weekrooster, koppel ze aan je eigen domeinen en goals, en zie hoeveel uur elk krijgt. Exporteer en importeer als JSON-bestand; alles blijft in je browser."
