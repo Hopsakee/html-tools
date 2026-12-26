@@ -13,7 +13,7 @@ root is missing from the manifest — so the index can't silently rot.
     uv run scripts/build_index.py --check     # fail (exit 1) if index.html is stale
 
 Files are NEVER moved or renamed by this script: a tool's filename is its public
-GitHub Pages URL, and planten.html is a wired PWA (sw.js / manifest.json).
+GitHub Pages URL.
 """
 
 from __future__ import annotations

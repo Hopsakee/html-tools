@@ -6,7 +6,7 @@
 # RULE: every *.html in the repo root (except index.html) MUST have a [[tool]]
 # entry here. build_index.py errors out if one is missing — that check is what
 # keeps the index from rotting when you add a tool. Files are never moved or
-# renamed: the public URL is the filename, and planten.html is a wired PWA.
+# renamed: the public URL is the filename.
 
 site_title = "Toolstemp · web-apps"
 heading    = "Kleine web-apps"
@@ -49,13 +49,6 @@ title       = "Grondwaterstandtrends"
 icon        = "🗺️"
 category    = "tools"
 description = "Een interactieve kaart van Nederland met 25-jaar trends in de grondwaterstand bij ~90 peilbuizen, op basis van BRO/DINO-data. Bekijk per locatie hoe de zomer- en winterstanden zich over de jaren hebben ontwikkeld — in één oogopslag op de kaart."
-
-[[tool]]
-file        = "planten.html"
-title       = "Plantenpuzzel"
-icon        = "🌿"
-category    = "tools"
-description = "Een speurtocht voor in het veld: zoek en fotografeer 20 bijzondere planten in de Weerribben-Wieden. Werkt offline als installeerbare PWA op je telefoon."
 
 [[tool]]
 file        = "html-annotator.html"
