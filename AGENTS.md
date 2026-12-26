@@ -48,9 +48,6 @@ Every tool lives **at the repo root**, not in a subfolder. This is deliberate:
 
 - On GitHub Pages **the filename _is_ the public URL** (`…/grondwater-trends.html`).
   Moving a file into a folder changes its URL and breaks every existing bookmark/share.
-- **`planten.html` is an installed PWA.** `sw.js` caches `./planten.html`,
-  `./manifest.json`, `./icons/*` and `manifest.json` has `start_url: planten.html`,
-  `scope: ./`. Moving any of those breaks the installed app on people's phones.
 
 So: **never rename or move an existing tool file.** Organization is done in the
 *index*, not the *filesystem* (see below).
