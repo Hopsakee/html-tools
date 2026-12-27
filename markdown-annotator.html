@@ -839,9 +839,10 @@
   }
 
   // The text the browser shows for rendered markup, still with its source offsets.
+  // NUL characters match nothing here, because the browser drops them too.
   function visibleText(markup) {
     const parts = [];
-    for (const m of markup.s.matchAll(/<(?:"[^"]*"|[^">])*>|&(amp|lt|gt|quot|#39);|[^<&]+/g)) {
+    for (const m of markup.s.matchAll(/<(?:"[^"]*"|[^">])*>|&(amp|lt|gt|quot|#39);|[^<&\0]+/g)) {
       if (m[0][0] === '<') continue;
       if (m[1]) parts.push(new Src({ amp: '&', lt: '<', gt: '>', quot: '"', '#39': "'" }[m[1]], [markup.at[m.index]]));
       else parts.push(markup.slice(m.index, m.index + m[0].length));
@@ -1150,10 +1151,7 @@
     if (window.hljs) {
       docContent.querySelectorAll('pre code').forEach(block => hljs.highlightElement(block));
     }
-    let n = 0;
     docContent.querySelectorAll('[data-pid]').forEach(el => {
-      n++;
-      el.dataset.paraN = n;
       // mermaid.run() reads the diagram source back out of the element via
       // .innerHTML (not .textContent), so appending the pill here — before
       // mermaid has run — would inject "<span>...</span>" into the diagram
@@ -1163,20 +1161,19 @@
       if (el.classList.contains('mermaid')) return;
       const num = document.createElement('span');
       num.className = 'para-num';
-      num.textContent = '¶' + n;
+      num.textContent = '¶' + paraNumber(el.dataset.pid);
       el.appendChild(num);
     });
     renderNav();
     const mermaidBlocks = docContent.querySelectorAll('pre.mermaid');
     if (mermaidBlocks.length && window.mermaid) {
       // mermaid.run() sets each node's innerHTML to the rendered <svg> —
-      // add the ¶N pill from the stored dataset once rendering (success or
-      // failure) settles.
+      // add the ¶N pill once rendering (success or failure) settles.
       window.mermaid.run({ nodes: mermaidBlocks, suppressErrors: true }).catch(() => {}).finally(() => {
         mermaidBlocks.forEach(el => {
           const num = document.createElement('span');
           num.className = 'para-num';
-          num.textContent = '¶' + el.dataset.paraN;
+          num.textContent = '¶' + paraNumber(el.dataset.pid);
           el.appendChild(num);
         });
       });
@@ -1543,17 +1540,19 @@
     return (ann.comment || '').trim();
   }
 
+  // The ¶ number of a block: parseMarkdown numbers them p-1, p-2, … It is not stored
+  // on the page, where a mermaid diagram in the document could forge it.
+  const paraNumber = (pid) => Number(pid.slice(2));
+
+  function annotationsInOrder() {
+    return [...annotations].sort((a, b) =>
+      paraNumber(a.paragraph_id) - paraNumber(b.paragraph_id) || a.id - b.id);
+  }
+
   function renderAnnotations() {
     [...annotationsEl.children].forEach(c => { if (c.id !== 'emptyState') c.remove(); });
     const me = reviewerInput.value.trim() || 'onbekend';
-    const ordered = [...annotations].sort((a, b) => {
-      const ea = docContent.querySelector(`[data-pid="${a.paragraph_id}"]`);
-      const eb = docContent.querySelector(`[data-pid="${b.paragraph_id}"]`);
-      const na = ea ? parseInt(ea.dataset.paraN) : 999;
-      const nb = eb ? parseInt(eb.dataset.paraN) : 999;
-      if (na !== nb) return na - nb;
-      return a.id - b.id;
-    });
+    const ordered = annotationsInOrder();
 
     ordered.forEach(ann => {
       const card = document.createElement('div');
@@ -1562,8 +1561,7 @@
       const ownedByMe = !ann.author || ann.author === me;
       const sectionPath = getSectionPath(currentBlocks, ann.paragraph_id);
       const sectionText = sectionPath.map(s => s.text).join(' › ');
-      const paraEl = docContent.querySelector(`[data-pid="${ann.paragraph_id}"]`);
-      const paraN = paraEl ? '¶' + paraEl.dataset.paraN : '';
+      const paraN = '¶' + paraNumber(ann.paragraph_id);
       const isSuggestion = ann.kind === 'suggestion';
       const kindLabel = isSuggestion ? 'vervang' : 'opmerking';
       const kindCls = isSuggestion ? 'suggestion' : 'comment';
@@ -1573,7 +1571,7 @@
       header.innerHTML = `
         <div class="num-kind">
           <span class="caret" title="Uit-/inklappen"></span>
-          <span class="num">№ ${escapeHtml(String(ann.id).padStart(2, '0'))} · ${paraN}</span>
+          <span class="num">№ ${escapeHtml(String(ann.id).padStart(2, '0'))} · ${escapeHtml(paraN)}</span>
           <span class="kind-pill ${kindCls}">${kindLabel}</span>
         </div>
         <span class="author">${escapeHtml(ann.author || 'onbekend')}</span>
@@ -2283,17 +2281,9 @@
       md += `*Geen specifieke annotaties.*\n`;
     } else {
       md += `## Annotaties\n\n`;
-      const ordered = [...annotations].sort((a, b) => {
-        const ea = docContent.querySelector(`[data-pid="${a.paragraph_id}"]`);
-        const eb = docContent.querySelector(`[data-pid="${b.paragraph_id}"]`);
-        const na = ea ? parseInt(ea.dataset.paraN) : 999;
-        const nb = eb ? parseInt(eb.dataset.paraN) : 999;
-        if (na !== nb) return na - nb;
-        return a.id - b.id;
-      });
+      const ordered = annotationsInOrder();
       ordered.forEach(ann => {
-        const paraEl = docContent.querySelector(`[data-pid="${ann.paragraph_id}"]`);
-        const paraN = paraEl ? '¶' + paraEl.dataset.paraN : '?';
+        const paraN = '¶' + paraNumber(ann.paragraph_id);
         const path = getSectionPath(currentBlocks, ann.paragraph_id);
         const sectionStr = path.map(s => s.text).join(' › ') || '(geen sectie)';
         const kindLabel = ann.kind === 'suggestion' ? 'Tekstwijziging' : 'Opmerking';
