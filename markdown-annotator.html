@@ -611,7 +611,7 @@
 
   <div class="welcome-footer">
     <strong>Twee soorten annotaties</strong> — selecteer tekst en kies <em>Opmerking</em> voor vragen of feedback, of <em>Vervangen</em> voor tekstwijzigingen.<br>
-    <strong>Drie exports</strong> — annotaties als JSON (om terug te sturen), feedback-rapport, of een gewijzigde markdown waarin alle wijzigingen verwerkt zijn en opmerkingen inline staan als <code>[[auteur » tekst]]</code>.
+    <strong>Drie exports</strong> — annotaties als JSON (om terug te sturen), feedback-rapport, of een gewijzigde markdown waarin alle wijzigingen verwerkt zijn en opmerkingen inline staan als <code>[[auteur » tekst]]</code>. Wat niet veilig verwerkt kan worden, meldt de tool; het staat wel in het rapport.
   </div>
 </div>
 
@@ -1356,9 +1356,6 @@
     return [lineStartAt(known[0]), lineEndAt(known[known.length - 1])];
   }
 
-  // The honest answer when the place inside the block is unknown.
-  const blockLocation = (block) => toLocation(blockSpan(block), false);
-
   function occurrences(haystack, needle) {
     const hits = [];
     for (let k = haystack.indexOf(needle); k !== -1; k = haystack.indexOf(needle, k + 1)) hits.push(k);
@@ -1383,7 +1380,7 @@
     if (!found && places.length === 1) found = places[0];
     return found
       ? { hit: found.hit, location: toLocation(found.span, true) }
-      : { hit: -1, location: blockLocation(block) };
+      : { hit: -1, location: toLocation(blockSpan(block), false) };
   }
 
   // The text nodes that show document text, so without the ¶ numbers, annotation
@@ -2331,13 +2328,24 @@
 
   const isFenced = (block) => block.type === 'pre' || block.type === 'mermaid';
 
-  // Takes the place of a replacement in a trial render. Not an x: "[x]" is a checkbox.
-  const STAND_IN = 'o';
+  // Edits must not damage the text around them. Returns a test for that: with `standIn`
+  // in place of the source between two offsets, does the block, rendered again, still
+  // read the same outside the selection from..to?
+  function trialRender(block, from, to, standIn) {
+    const [start, end] = blockSpan(block);
+    const { s, at } = block.visible;
+    const shownBefore = (offset) => at.findLastIndex(o => o !== -1 && o < offset) + 1;
+    const squash = (text) => text.replace(/\s+/g, '');
+    const expected = squash(s.slice(0, shownBefore(from)) + standIn + s.slice(shownBefore(to)));
+    return (a, b) => {
+      const blocks = parseMarkdown(documentMarkdown.slice(start, a) + standIn + documentMarkdown.slice(b, end));
+      return blocks.length === 1 && squash(blocks[0].visible.s) === expected;
+    };
+  }
 
-  // The offsets to replace for a suggestion, or null when replacing would damage the
-  // text around it. A selection can hold half of a markup pair ("a **bold"); then
-  // the other half has to go too. Rendering the block again shows which span is right:
-  // everything outside the selection must still read the same.
+  // The offsets to replace for a suggestion, or null when there is no safe way. A
+  // selection can hold half of a markup pair ("a **bold"); then the other half has to
+  // go too.
   function replaceableSpan(block, [from, to]) {
     if (isFenced(block)) return [from, to];
     // Across table cells or rows: there is no telling which cell gets the new text.
@@ -2346,17 +2354,23 @@
       if (selected.includes('\n') || splitTableRow(Src.of(selected, from)).length > 1) return null;
     }
     const [start, end] = blockSpan(block);
-    const { s, at } = block.visible;
-    const squash = (text) => text.replace(/\s+/g, '');
-    const expected = squash(s.slice(0, at.findIndex(o => o >= from)) + STAND_IN
-      + s.slice(at.findLastIndex(o => o !== -1 && o < to) + 1));
     const wideFrom = from - /(\*|_|`|\[)*$/.exec(documentMarkdown.slice(start, from))[0].length;
     const wideTo = to + /^(\*|_|`|\]\([^)]+\))*/.exec(documentMarkdown.slice(to, end))[0].length;
-    const spans = [[from, to], [from, wideTo], [wideFrom, to], [wideFrom, wideTo]];
-    return spans.find(([a, b]) => {
-      const blocks = parseMarkdown(documentMarkdown.slice(start, a) + STAND_IN + documentMarkdown.slice(b, end));
-      return blocks.length === 1 && squash(blocks[0].visible.s) === expected;
-    }) || null;
+    // Sets, because without markup next to the selection the wide span is the same one.
+    const spans = [...new Set([from, wideFrom])].flatMap(a => [...new Set([to, wideTo])].map(b => [a, b]));
+    const fits = trialRender(block, from, to, 'o'); // not an x: "[x]" is a checkbox
+    return spans.find(([a, b]) => fits(a, b)) || null;
+  }
+
+  // Where to write a comment on text that ends at `to`, or null when there is no safe
+  // place. Its brackets would break a link when they are inside the link text; then it
+  // goes behind the link.
+  function commentOffset(block, to) {
+    const fits = (at) => trialRender(block, at, at, '[[o]]')(at, at);
+    if (fits(to)) return to;
+    const linkRest = /^[^\]]*\]\([^)]+\)/.exec(documentMarkdown.slice(to, blockSpan(block)[1]));
+    const behind = linkRest && to + linkRest[0].length;
+    return behind && fits(behind) ? behind : null;
   }
 
   // The document with every suggestion applied and every comment written behind its
@@ -2374,8 +2388,9 @@
       } else if (ann.comment && ann.comment.trim()) {
         // A remark inside a code block would break the code. Without an exact place
         // the location is the whole block, so the remark lands at the end of it.
-        if (isFenced(block)) skipped.push(ann.id);
-        else edits.push({ id: ann.id, from: to, to, text: ` [[${ann.author || 'onbekend'} » ${ann.comment.trim()}]]` });
+        const at = isFenced(block) ? null : ann.location.exact ? commentOffset(block, to) : to;
+        if (at === null) skipped.push(ann.id);
+        else edits.push({ id: ann.id, from: at, to: at, text: ` [[${ann.author || 'onbekend'} » ${ann.comment.trim()}]]` });
       }
     });
     edits.sort((x, y) => x.from - y.from || x.to - y.to || x.id - y.id);
