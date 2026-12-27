@@ -611,7 +611,7 @@
 
   <div class="welcome-footer">
     <strong>Twee soorten annotaties</strong> — selecteer tekst en kies <em>Opmerking</em> voor vragen of feedback, of <em>Vervangen</em> voor tekstwijzigingen.<br>
-    <strong>Drie exports</strong> — annotaties als JSON (om terug te sturen), feedback-rapport, of een gewijzigde markdown waarin alle wijzigingen verwerkt zijn en opmerkingen inline staan als <code>[[auteur » tekst]]</code>.
+    <strong>Drie exports</strong> — annotaties als JSON (om terug te sturen), feedback-rapport, of een gewijzigde markdown waarin alle wijzigingen verwerkt zijn en opmerkingen inline staan als <code>[[auteur » tekst]]</code>. Wat niet veilig verwerkt kan worden, meldt de tool; het staat wel in het rapport.
   </div>
 </div>
 
@@ -886,8 +886,7 @@
 
   // --- GFM tables -----------------------------------------------------------
   // A table is a row containing a pipe, immediately followed by a delimiter row
-  // (|---|:--:|). Both the renderer and the revised-markdown exporter walk the
-  // source with the same rules, so paragraph ids stay in sync between them.
+  // (|---|:--:|).
   const TABLE_DELIM_RE = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/;
 
   function isTableStart(lines, i) {
@@ -1351,10 +1350,10 @@
     return [at[0], last + (sourceMarkdown[last] === s[s.length - 1] ? 1 : 2)];
   }
 
-  // All lines of the block: the honest answer when the place inside it is unknown.
-  function blockLocation(block) {
+  // The offsets of all lines of the block.
+  function blockSpan(block) {
     const known = block.visible.at.filter(o => o !== -1);
-    return toLocation([lineStartAt(known[0]), lineEndAt(known[known.length - 1])], false);
+    return [lineStartAt(known[0]), lineEndAt(known[known.length - 1])];
   }
 
   function occurrences(haystack, needle) {
@@ -1381,7 +1380,7 @@
     if (!found && places.length === 1) found = places[0];
     return found
       ? { hit: found.hit, location: toLocation(found.span, true) }
-      : { hit: -1, location: blockLocation(block) };
+      : { hit: -1, location: toLocation(blockSpan(block), false) };
   }
 
   // The text nodes that show document text, so without the ¶ numbers, annotation
@@ -1543,6 +1542,7 @@
   // The ¶ number of a block: parseMarkdown numbers them p-1, p-2, … It is not stored
   // on the page, where a mermaid diagram in the document could forge it.
   const paraNumber = (pid) => Number(pid.slice(2));
+  const annotationLabel = (id) => '№ ' + String(id).padStart(2, '0');
 
   function annotationsInOrder() {
     return [...annotations].sort((a, b) =>
@@ -1571,7 +1571,7 @@
       header.innerHTML = `
         <div class="num-kind">
           <span class="caret" title="Uit-/inklappen"></span>
-          <span class="num">№ ${escapeHtml(String(ann.id).padStart(2, '0'))} · ${escapeHtml(paraN)}</span>
+          <span class="num">${escapeHtml(annotationLabel(ann.id))} · ${escapeHtml(paraN)}</span>
           <span class="kind-pill ${kindCls}">${kindLabel}</span>
         </div>
         <span class="author">${escapeHtml(ann.author || 'onbekend')}</span>
@@ -2287,7 +2287,7 @@
         const path = getSectionPath(currentBlocks, ann.paragraph_id);
         const sectionStr = path.map(s => s.text).join(' › ') || '(geen sectie)';
         const kindLabel = ann.kind === 'suggestion' ? 'Tekstwijziging' : 'Opmerking';
-        md += `### № ${String(ann.id).padStart(2, '0')} · ${paraN} — ${kindLabel}\n\n`;
+        md += `### ${annotationLabel(ann.id)} · ${paraN} — ${kindLabel}\n\n`;
         md += `**Sectie:** ${sectionStr}  \n`;
         md += `**Door:** ${ann.author || me}\n\n`;
         if (ann.kind === 'suggestion') {
@@ -2305,100 +2305,106 @@
   });
 
   document.getElementById('exportRevisedBtn').addEventListener('click', () => {
-    const byPid = {};
-    annotations.forEach(a => {
-      if (!byPid[a.paragraph_id]) byPid[a.paragraph_id] = [];
-      byPid[a.paragraph_id].push(a);
-    });
-
-    const md = documentMarkdown.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
-    const srcLines = md.split('\n');
-    const outLines = [];
-    let i = 0, paraCounter = 0;
-    while (i < srcLines.length) {
-      const line = srcLines[i];
-      if (/^```/.test(line)) {
-        outLines.push(line); i++;
-        while (i < srcLines.length && !/^```/.test(srcLines[i])) { outLines.push(srcLines[i]); i++; }
-        if (i < srcLines.length) { outLines.push(srcLines[i]); i++; }
-        paraCounter++; continue;
-      }
-      const h = line.match(/^(#{1,6})\s+(.+)$/);
-      if (h) { paraCounter++; outLines.push(applyAnnotationsToBlock(line, `p-${paraCounter}`, byPid)); i++; continue; }
-      if (isTableStart(srcLines, i)) {
-        const buf = [srcLines[i], srcLines[i + 1]];
-        i += 2;
-        while (isTableRow(srcLines[i])) { buf.push(srcLines[i]); i++; }
-        paraCounter++;
-        outLines.push(applyAnnotationsToBlock(buf.join('\n'), `p-${paraCounter}`, byPid));
-        continue;
-      }
-      if (/^(\s*[-*_]){3,}\s*$/.test(line) && line.trim().length >= 3) { outLines.push(line); i++; continue; }
-      if (/^>\s?/.test(line)) {
-        const buf = [];
-        while (i < srcLines.length && /^>\s?/.test(srcLines[i])) { buf.push(srcLines[i]); i++; }
-        paraCounter++;
-        outLines.push(applyAnnotationsToBlock(buf.join('\n'), `p-${paraCounter}`, byPid));
-        continue;
-      }
-      if (/^[-*+]\s+/.test(line)) {
-        const buf = [];
-        while (i < srcLines.length && (/^[-*+]\s+/.test(srcLines[i]) || /^ {2,}\S/.test(srcLines[i]))) { buf.push(srcLines[i]); i++; }
-        paraCounter++;
-        outLines.push(applyAnnotationsToBlock(buf.join('\n'), `p-${paraCounter}`, byPid));
-        continue;
-      }
-      if (/^\d+\.\s+/.test(line)) {
-        const buf = [];
-        while (i < srcLines.length && (/^\d+\.\s+/.test(srcLines[i]) || /^ {2,}\S/.test(srcLines[i]))) { buf.push(srcLines[i]); i++; }
-        paraCounter++;
-        outLines.push(applyAnnotationsToBlock(buf.join('\n'), `p-${paraCounter}`, byPid));
-        continue;
-      }
-      if (line.trim() === '') { outLines.push(line); i++; continue; }
-      const paraBuf = [];
-      while (i < srcLines.length && srcLines[i].trim() !== '' &&
-             !/^(#{1,6}\s|>|```|[-*+]\s|\d+\.\s)/.test(srcLines[i]) &&
-             !/^(\s*[-*_]){3,}\s*$/.test(srcLines[i]) &&
-             !isTableStart(srcLines, i)) {
-        paraBuf.push(srcLines[i]); i++;
-      }
-      if (paraBuf.length > 0) {
-        paraCounter++;
-        outLines.push(applyAnnotationsToBlock(paraBuf.join('\n'), `p-${paraCounter}`, byPid));
-      }
-    }
-    let output = outLines.join('\n');
-    if (!output.endsWith('\n')) output += '\n';
-    download(output, suggestFilename('md', 'gewijzigd'), 'text/markdown;charset=utf-8');
+    const { markdown, skipped } = reviseMarkdown();
+    download(markdown, suggestFilename('md', 'gewijzigd'), 'text/markdown;charset=utf-8');
     savedSnapshot = snapshot();
-    showToast('Gewijzigde markdown geëxporteerd');
+    let msg = 'Gewijzigde markdown geëxporteerd';
+    if (skipped.length) {
+      const ids = skipped.sort((x, y) => x - y).map(annotationLabel);
+      msg += ` — niet verwerkt: ${ids.join(', ')} (staan wel in het rapport)`;
+    }
+    showToast(msg, skipped.length > 0);
   });
 
-  function applyAnnotationsToBlock(text, pid, byPid) {
-    const anns = byPid[pid];
-    if (!anns || anns.length === 0) return text;
-    let result = text;
-    const suggestions = anns.filter(a => a.kind === 'suggestion').sort((a, b) => b.text.length - a.text.length);
-    suggestions.forEach(a => {
-      const replacement = a.replacement || '';
-      const idx = result.indexOf(a.text);
-      if (idx !== -1) result = result.slice(0, idx) + replacement + result.slice(idx + a.text.length);
-    });
-    const comments = anns.filter(a => a.kind !== 'suggestion');
-    comments.forEach(a => {
-      if (!a.comment || !a.comment.trim()) return;
-      const author = a.author || 'onbekend';
-      const marker = `[[${author} » ${a.comment.trim()}]]`;
-      const idx = result.indexOf(a.text);
-      if (idx !== -1) {
-        const insertAt = idx + a.text.length;
-        result = result.slice(0, insertAt) + ' ' + marker + result.slice(insertAt);
-      } else {
-        result += ' ' + marker;
+  // --- Revised markdown -----------------------------------------------------
+  // Ticking a checkbox swaps one character, so offsets in sourceMarkdown, where the
+  // annotation locations point, hold in documentMarkdown too.
+  function locationOffsets(loc) {
+    const lineStart = sourceMarkdown.split('\n').slice(0, loc.start_line - 1)
+      .reduce((sum, line) => sum + line.length + 1, 0);
+    const from = lineStart + loc.before.length;
+    return [from, from + loc.source_text.length];
+  }
+
+  const isFenced = (block) => block.type === 'pre' || block.type === 'mermaid';
+
+  // Edits must not damage the text around them. Returns a test for that: with `standIn`
+  // in place of the source between two offsets, does the block, rendered again, still
+  // read the same outside the selection from..to?
+  function trialRender(block, from, to, standIn) {
+    const [start, end] = blockSpan(block);
+    const { s, at } = block.visible;
+    const shownBefore = (offset) => at.findLastIndex(o => o !== -1 && o < offset) + 1;
+    const squash = (text) => text.replace(/\s+/g, '');
+    const expected = squash(s.slice(0, shownBefore(from)) + standIn + s.slice(shownBefore(to)));
+    return (a, b) => {
+      const blocks = parseMarkdown(documentMarkdown.slice(start, a) + standIn + documentMarkdown.slice(b, end));
+      return blocks.length === 1 && squash(blocks[0].visible.s) === expected;
+    };
+  }
+
+  // The offsets to replace for a suggestion, or null when there is no safe way. A
+  // selection can hold half of a markup pair ("a **bold"); then the other half has to
+  // go too.
+  function replaceableSpan(block, [from, to]) {
+    if (isFenced(block)) return [from, to];
+    // Across table cells or rows: there is no telling which cell gets the new text.
+    if (block.type === 'table') {
+      const selected = documentMarkdown.slice(from, to);
+      if (selected.includes('\n') || splitTableRow(Src.of(selected, from)).length > 1) return null;
+    }
+    const [start, end] = blockSpan(block);
+    const wideFrom = from - /(\*|_|`|\[)*$/.exec(documentMarkdown.slice(start, from))[0].length;
+    const wideTo = to + /^(\*|_|`|\]\([^)]+\))*/.exec(documentMarkdown.slice(to, end))[0].length;
+    // Sets, because without markup next to the selection the wide span is the same one.
+    const spans = [...new Set([from, wideFrom])].flatMap(a => [...new Set([to, wideTo])].map(b => [a, b]));
+    const fits = trialRender(block, from, to, 'o'); // not an x: "[x]" is a checkbox
+    return spans.find(([a, b]) => fits(a, b)) || null;
+  }
+
+  // Where to write a comment on text that ends at `to`, or null when there is no safe
+  // place. Its brackets would break a link when they are inside the link text; then it
+  // goes behind the link.
+  function commentOffset(block, to) {
+    const fits = (at) => trialRender(block, at, at, '[[o]]')(at, at);
+    if (fits(to)) return to;
+    const linkRest = /^[^\]]*\]\([^)]+\)/.exec(documentMarkdown.slice(to, blockSpan(block)[1]));
+    const behind = linkRest && to + linkRest[0].length;
+    return behind && fits(behind) ? behind : null;
+  }
+
+  // The document with every suggestion applied and every comment written behind its
+  // text. `skipped` has the ids of annotations that could not be placed safely.
+  function reviseMarkdown() {
+    const edits = [];
+    const skipped = [];
+    annotations.forEach(ann => {
+      const block = currentBlocks.find(b => b.id === ann.paragraph_id);
+      const [from, to] = locationOffsets(ann.location);
+      if (ann.kind === 'suggestion') {
+        const span = ann.location.exact && replaceableSpan(block, [from, to]);
+        if (span) edits.push({ id: ann.id, from: span[0], to: span[1], text: ann.replacement || '' });
+        else skipped.push(ann.id);
+      } else if (ann.comment && ann.comment.trim()) {
+        // A remark inside a code block would break the code. Without an exact place
+        // the location is the whole block, so the remark lands at the end of it.
+        const at = isFenced(block) ? null : ann.location.exact ? commentOffset(block, to) : to;
+        if (at === null) skipped.push(ann.id);
+        else edits.push({ id: ann.id, from: at, to: at, text: ` [[${ann.author || 'onbekend'} » ${ann.comment.trim()}]]` });
       }
     });
-    return result;
+    edits.sort((x, y) => x.from - y.from || x.to - y.to || x.id - y.id);
+    let markdown = '';
+    let done = 0;
+    edits.forEach(edit => {
+      // Two labels in a diagram can come from the same place in its code.
+      if (edit.from < done) { skipped.push(edit.id); return; }
+      markdown += documentMarkdown.slice(done, edit.from) + edit.text;
+      done = edit.to;
+    });
+    markdown += documentMarkdown.slice(done);
+    if (!markdown.endsWith('\n')) markdown += '\n';
+    return { markdown, skipped };
   }
 
   function suggestFilename(ext, suffix) {
