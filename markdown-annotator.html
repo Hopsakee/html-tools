@@ -705,6 +705,9 @@
   let annotations = [];
   let nextId = 1;
   let documentMarkdown = '';
+  // The markdown as loaded. Unlike documentMarkdown it never changes when a task
+  // checkbox is ticked: annotation locations refer to the file the user opened.
+  let sourceMarkdown = '';
   let documentTitle = 'Document';
   let mdFilename = 'document.md';
   // Where the loaded markdown came from (local file or GitHub commit); written into
@@ -778,19 +781,87 @@
             .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
   }
 
+  // --- Source map -----------------------------------------------------------
+  // The JSON export must say where an annotation sits in the markdown file, while
+  // the browser only knows the rendered text. So the renderer works on Src values:
+  // a string that remembers, for each character, its offset in the markdown (-1 for
+  // anything the renderer adds itself, such as tags). Rendering stays plain regex
+  // replacement; the offsets travel along.
+  class Src {
+    constructor(s, at) { this.s = s; this.at = at; }
+    static of(s, from) { return new Src(s, s.split('').map((c, k) => from + k)); }
+    static join(parts, sep) {
+      let s = '';
+      const at = [];
+      const add = (part) => {
+        if (part instanceof Src) { s += part.s; for (const o of part.at) at.push(o); }
+        else { s += part; for (let k = 0; k < part.length; k++) at.push(-1); }
+      };
+      parts.forEach((part, k) => { if (k && sep) add(sep); add(part); });
+      return new Src(s, at);
+    }
+    slice(a, b) { return new Src(this.s.slice(a, b), this.at.slice(a, b)); }
+    trim() {
+      const lead = this.s.length - this.s.trimStart().length;
+      return this.slice(lead, lead + this.s.trim().length);
+    }
+    escape() {
+      let s = '';
+      const at = [];
+      for (let k = 0; k < this.s.length; k++) {
+        const c = this.s[k];
+        const e = /[&<>"']/.test(c) ? escapeHtml(c) : c;
+        s += e;
+        for (let n = 0; n < e.length; n++) at.push(this.at[k]);
+      }
+      return new Src(s, at);
+    }
+    // String.replace for a regex with the d and g flags: fn gets a function that
+    // returns capture group n as Src, and returns the list of replacement parts.
+    replace(re, fn) {
+      const parts = [];
+      let last = 0;
+      for (const m of this.s.matchAll(re)) {
+        parts.push(this.slice(last, m.index), ...fn((n) => this.slice(...m.indices[n])));
+        last = m.index + m[0].length;
+      }
+      if (!parts.length) return this;
+      parts.push(this.slice(last));
+      return Src.join(parts);
+    }
+  }
+
+  // Template tag that builds markup around Src values (or arrays of them).
+  function html(strings, ...values) {
+    const parts = [strings[0]];
+    values.forEach((v, k) => parts.push(...(Array.isArray(v) ? v : [v instanceof Src ? v : String(v)]), strings[k + 1]));
+    return Src.join(parts);
+  }
+
+  // The text the browser shows for rendered markup, still with its source offsets.
+  function visibleText(markup) {
+    const parts = [];
+    for (const m of markup.s.matchAll(/<(?:"[^"]*"|[^">])*>|&(amp|lt|gt|quot|#39);|[^<&]+/g)) {
+      if (m[0][0] === '<') continue;
+      if (m[1]) parts.push(new Src({ amp: '&', lt: '<', gt: '>', quot: '"', '#39': "'" }[m[1]], [markup.at[m.index]]));
+      else parts.push(markup.slice(m.index, m.index + m[0].length));
+    }
+    return Src.join(parts);
+  }
+
   function renderInline(text) {
-    let s = escapeHtml(text);
+    let s = text.escape();
     const codeSpans = [];
-    s = s.replace(/`([^`]+)`/g, (m, c) => {
-      codeSpans.push(c);
-      return `\u0000CODE${codeSpans.length - 1}\u0000`;
+    s = s.replace(/`([^`]+)`/dg, (group) => {
+      codeSpans.push(group(1));
+      return [`\u0000CODE${codeSpans.length - 1}\u0000`];
     });
-    s = s.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
-    s = s.replace(/(^|[^*])\*([^*]+)\*/g, '$1<em>$2</em>');
-    s = s.replace(/_([^_]+)_/g, '<em>$1</em>');
-    s = s.replace(/\[([^\]]+)\]\(([^)]+)\)/g,
-      (m, txt, url) => `<a href="${url}" target="_blank" rel="noopener">${txt}</a>`);
-    s = s.replace(/\u0000CODE(\d+)\u0000/g, (m, idx) => `<code>${codeSpans[Number(idx)]}</code>`);
+    s = s.replace(/\*\*([^*]+)\*\*/dg, (group) => ['<strong>', group(1), '</strong>']);
+    s = s.replace(/(^|[^*])\*([^*]+)\*/dg, (group) => [group(1), '<em>', group(2), '</em>']);
+    s = s.replace(/_([^_]+)_/dg, (group) => ['<em>', group(1), '</em>']);
+    s = s.replace(/\[([^\]]+)\]\(([^)]+)\)/dg,
+      (group) => ['<a href="', group(2), '" target="_blank" rel="noopener">', group(1), '</a>']);
+    s = s.replace(/\u0000CODE(\d+)\u0000/dg, (group) => ['<code>', codeSpans[Number(group(1).s)] || '', '</code>']);
     return s;
   }
 
@@ -798,18 +869,18 @@
   // or table-cell's text, optionally followed by the rest of the content.
   const TASK_MARK_RE = /^\[([ xX])\]\s*([\s\S]*)$/;
   function renderTaskAware(text, opts) {
-    const m = TASK_MARK_RE.exec(text);
+    const m = TASK_MARK_RE.exec(text.s);
     if (!m) return null;
     const checked = m[1] !== ' ';
-    const rest = renderInline(m[2]);
+    const rest = renderInline(text.slice(text.s.length - m[2].length));
     // No <label> wrapping the text: a label forwards a click on the text itself
     // to the checkbox, so a stray click ending a text-selection drag (the
     // annotation-creation gesture) could silently toggle it. The <input> is a
     // separate sibling so only the box itself is a toggle target.
     if (opts && opts.interactive) {
-      return `<input type="checkbox" class="task-checkbox"${checked ? ' checked' : ''} data-line="${opts.lineIndex}"> <span>${rest}</span>`;
+      return html`<input type="checkbox" class="task-checkbox"${checked ? ' checked' : ''} data-line="${opts.lineIndex}"> <span>${rest}</span>`;
     }
-    return `<input type="checkbox" disabled${checked ? ' checked' : ''}> <span>${rest}</span>`;
+    return html`<input type="checkbox" disabled${checked ? ' checked' : ''}> <span>${rest}</span>`;
   }
 
   // --- GFM tables -----------------------------------------------------------
@@ -830,23 +901,24 @@
   }
 
   function splitTableRow(line) {
-    let s = line.trim();
-    if (s.startsWith('|')) s = s.slice(1);
-    if (s.endsWith('|') && !s.endsWith('\\|')) s = s.slice(0, -1);
+    let row = line.trim();
+    if (row.s.startsWith('|')) row = row.slice(1);
+    if (row.s.endsWith('|') && !row.s.endsWith('\\|')) row = row.slice(0, -1);
     const cells = [];
-    let cur = '';
-    for (let k = 0; k < s.length; k++) {
-      if (s[k] === '\\' && s[k + 1] === '|') { cur += '|'; k++; continue; }
-      if (s[k] === '|') { cells.push(cur); cur = ''; continue; }
-      cur += s[k];
+    let cur = [];
+    for (let k = 0; k < row.s.length; k++) {
+      // An escaped pipe shows as "|" but starts at its backslash in the source.
+      if (row.s[k] === '\\' && row.s[k + 1] === '|') { cur.push(new Src('|', [row.at[k]])); k++; continue; }
+      if (row.s[k] === '|') { cells.push(cur); cur = []; continue; }
+      cur.push(row.slice(k, k + 1));
     }
     cells.push(cur);
-    return cells.map(c => c.trim());
+    return cells.map(c => Src.join(c).trim());
   }
 
   function tableAlignments(delimLine) {
     return splitTableRow(delimLine).map(c => {
-      const left = c.startsWith(':'), right = c.endsWith(':');
+      const left = c.s.startsWith(':'), right = c.s.endsWith(':');
       if (left && right) return 'center';
       if (right) return 'right';
       return '';
@@ -856,6 +928,14 @@
   function parseMarkdown(md) {
     md = md.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
     const lines = md.split('\n');
+    const lineStart = [];
+    let offset = 0;
+    for (const l of lines) { lineStart.push(offset); offset += l.length + 1; }
+    // Line k as Src, without the leading markup; `prefix` must match the line.
+    const srcLine = (k, prefix = /^/) => {
+      const skip = prefix.exec(lines[k])[0].length;
+      return Src.of(lines[k].slice(skip), lineStart[k] + skip);
+    };
     const blocks = [];
     let i = 0;
     let paraCounter = 0;
@@ -866,7 +946,7 @@
         const lang = /^[a-zA-Z0-9_+-]*$/.test(fence[1]) ? fence[1] : '';
         i++;
         const codeLines = [];
-        while (i < lines.length && !/^```/.test(lines[i])) { codeLines.push(lines[i]); i++; }
+        while (i < lines.length && !/^```/.test(lines[i])) { codeLines.push(srcLine(i)); i++; }
         if (i < lines.length) i++;
         paraCounter++;
         if (lang === 'mermaid') {
@@ -874,88 +954,88 @@
           // back to plain text when mermaid.run() reads .textContent, so this
           // stays safe against injection without mermaid ever seeing markup.
           blocks.push({ type: 'mermaid', id: `p-${paraCounter}`,
-            html: `<pre data-pid="p-${paraCounter}" class="mermaid annotatable">${escapeHtml(codeLines.join('\n'))}</pre>` });
+            html: html`<pre data-pid="p-${paraCounter}" class="mermaid annotatable">${Src.join(codeLines, '\n').escape()}</pre>` });
           continue;
         }
         const langClass = lang ? ` language-${lang}` : '';
         blocks.push({ type: 'pre', id: `p-${paraCounter}`,
-          html: `<pre data-pid="p-${paraCounter}" class="annotatable"><code class="hljs${langClass}">${escapeHtml(codeLines.join('\n'))}</code></pre>` });
+          html: html`<pre data-pid="p-${paraCounter}" class="annotatable"><code class="hljs${langClass}">${Src.join(codeLines, '\n').escape()}</code></pre>` });
         continue;
       }
       const h = line.match(/^(#{1,6})\s+(.+)$/);
       if (h) {
         const level = h[1].length;
-        const text = h[2].trim();
+        const text = srcLine(i, /^#{1,6}\s+/).trim();
         paraCounter++;
-        blocks.push({ type: `h${level}`, id: `p-${paraCounter}`, level: level, headingText: text,
-          html: `<h${level} data-pid="p-${paraCounter}" class="annotatable">${renderInline(text)}</h${level}>` });
+        blocks.push({ type: `h${level}`, id: `p-${paraCounter}`, level: level, headingText: text.s,
+          html: html`<h${level} data-pid="p-${paraCounter}" class="annotatable">${renderInline(text)}</h${level}>` });
         i++; continue;
       }
       if (isTableStart(lines, i)) {
-        const headCells = splitTableRow(lines[i]);
-        const aligns = tableAlignments(lines[i + 1]);
+        const headCells = splitTableRow(srcLine(i));
+        const aligns = tableAlignments(srcLine(i + 1));
         i += 2;
         const bodyRows = [];
-        while (isTableRow(lines[i])) { bodyRows.push(splitTableRow(lines[i])); i++; }
+        while (isTableRow(lines[i])) { bodyRows.push(splitTableRow(srcLine(i))); i++; }
         paraCounter++;
         const alignAttr = (k) => aligns[k] ? ` style="text-align:${aligns[k]}"` : '';
-        const thead = `<thead><tr>${headCells.map((c, k) =>
-          `<th${alignAttr(k)}>${renderInline(c)}</th>`).join('')}</tr></thead>`;
+        const thead = html`<thead><tr>${headCells.map((c, k) =>
+          html`<th${alignAttr(k)}>${renderInline(c)}</th>`)}</tr></thead>`;
         const tbody = bodyRows.length
-          ? `<tbody>${bodyRows.map(r => {
+          ? html`<tbody>${bodyRows.map(r => {
               const cells = r.slice();
-              while (cells.length < headCells.length) cells.push('');
-              return `<tr>${cells.map((c, k) => {
-                const task = renderTaskAware(c || '');
-                return `<td${alignAttr(k)}>${task !== null ? task : renderInline(c)}</td>`;
-              }).join('')}</tr>`;
-            }).join('')}</tbody>`
+              while (cells.length < headCells.length) cells.push(new Src('', []));
+              return html`<tr>${cells.map((c, k) => {
+                const task = renderTaskAware(c);
+                return html`<td${alignAttr(k)}>${task !== null ? task : renderInline(c)}</td>`;
+              })}</tr>`;
+            })}</tbody>`
           : '';
         blocks.push({ type: 'table', id: `p-${paraCounter}`,
-          html: `<div data-pid="p-${paraCounter}" class="table-wrap annotatable"><table>${thead}${tbody}</table></div>` });
+          html: html`<div data-pid="p-${paraCounter}" class="table-wrap annotatable"><table>${thead}${tbody}</table></div>` });
         continue;
       }
       if (/^(\s*[-*_]){3,}\s*$/.test(line) && line.trim().length >= 3) {
-        blocks.push({ type: 'hr', id: null, html: '<hr>' }); i++; continue;
+        blocks.push({ type: 'hr', id: null, html: html`<hr>` }); i++; continue;
       }
       if (/^>\s?/.test(line)) {
         const quoteLines = [];
-        while (i < lines.length && /^>\s?/.test(lines[i])) { quoteLines.push(lines[i].replace(/^>\s?/, '')); i++; }
+        while (i < lines.length && /^>\s?/.test(lines[i])) { quoteLines.push(srcLine(i, /^>\s?/)); i++; }
         paraCounter++;
-        const inner = quoteLines.map(l => renderInline(l)).join('<br>');
+        const inner = Src.join(quoteLines.map(l => renderInline(l)), '<br>');
         blocks.push({ type: 'blockquote', id: `p-${paraCounter}`,
-          html: `<blockquote data-pid="p-${paraCounter}" class="annotatable"><p>${inner}</p></blockquote>` });
+          html: html`<blockquote data-pid="p-${paraCounter}" class="annotatable"><p>${inner}</p></blockquote>` });
         continue;
       }
       if (/^[-*+]\s+/.test(line)) {
         const items = [];
         while (i < lines.length && /^[-*+]\s+/.test(lines[i])) {
           const itemLineIndex = i;
-          const itemLines = [lines[i].replace(/^[-*+]\s+/, '')]; i++;
-          while (i < lines.length && /^ {2,}\S/.test(lines[i])) { itemLines.push(lines[i].replace(/^ +/, '')); i++; }
-          items.push({ text: itemLines.join(' '), lineIndex: itemLineIndex });
+          const itemLines = [srcLine(i, /^[-*+]\s+/)]; i++;
+          while (i < lines.length && /^ {2,}\S/.test(lines[i])) { itemLines.push(srcLine(i, /^ +/)); i++; }
+          items.push({ text: Src.join(itemLines, ' '), lineIndex: itemLineIndex });
         }
         paraCounter++;
         const lis = items.map(it => {
           const task = renderTaskAware(it.text, { interactive: true, lineIndex: it.lineIndex });
-          if (task !== null) return `<li class="task-list-item">${task}</li>`;
-          return `<li>${renderInline(it.text)}</li>`;
-        }).join('');
+          if (task !== null) return html`<li class="task-list-item">${task}</li>`;
+          return html`<li>${renderInline(it.text)}</li>`;
+        });
         blocks.push({ type: 'ul', id: `p-${paraCounter}`,
-          html: `<ul data-pid="p-${paraCounter}" class="annotatable">${lis}</ul>` });
+          html: html`<ul data-pid="p-${paraCounter}" class="annotatable">${lis}</ul>` });
         continue;
       }
       if (/^\d+\.\s+/.test(line)) {
         const items = [];
         while (i < lines.length && /^\d+\.\s+/.test(lines[i])) {
-          const itemLines = [lines[i].replace(/^\d+\.\s+/, '')]; i++;
-          while (i < lines.length && /^ {2,}\S/.test(lines[i])) { itemLines.push(lines[i].replace(/^ +/, '')); i++; }
-          items.push(itemLines.join(' '));
+          const itemLines = [srcLine(i, /^\d+\.\s+/)]; i++;
+          while (i < lines.length && /^ {2,}\S/.test(lines[i])) { itemLines.push(srcLine(i, /^ +/)); i++; }
+          items.push(Src.join(itemLines, ' '));
         }
         paraCounter++;
-        const lis = items.map(it => `<li>${renderInline(it)}</li>`).join('');
+        const lis = items.map(it => html`<li>${renderInline(it)}</li>`);
         blocks.push({ type: 'ol', id: `p-${paraCounter}`,
-          html: `<ol data-pid="p-${paraCounter}" class="annotatable">${lis}</ol>` });
+          html: html`<ol data-pid="p-${paraCounter}" class="annotatable">${lis}</ol>` });
         continue;
       }
       if (line.trim() === '') { i++; continue; }
@@ -964,14 +1044,15 @@
              !/^(#{1,6}\s|>|```|[-*+]\s|\d+\.\s)/.test(lines[i]) &&
              !/^(\s*[-*_]){3,}\s*$/.test(lines[i]) &&
              !isTableStart(lines, i)) {
-        paraLines.push(lines[i]); i++;
+        paraLines.push(srcLine(i)); i++;
       }
       if (paraLines.length > 0) {
         paraCounter++;
         blocks.push({ type: 'p', id: `p-${paraCounter}`,
-          html: `<p data-pid="p-${paraCounter}" class="annotatable">${renderInline(paraLines.join(' '))}</p>` });
+          html: html`<p data-pid="p-${paraCounter}" class="annotatable">${renderInline(Src.join(paraLines, ' '))}</p>` });
       }
     }
+    blocks.forEach(b => { b.visible = visibleText(b.html); b.html = b.html.s; });
     return blocks;
   }
 
@@ -1059,6 +1140,7 @@
 
   function renderDocument(md) {
     documentMarkdown = md.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+    sourceMarkdown = documentMarkdown;
     currentBlocks = parseMarkdown(documentMarkdown);
     const firstH1 = currentBlocks.find(b => b.type === 'h1');
     documentTitle = firstH1 ? firstH1.headingText : mdFilename.replace(/\.(md|markdown|txt)$/i, '');
@@ -1227,28 +1309,138 @@
     window.scrollTo(0, 0);
   }
 
+  // --- Annotation locations -------------------------------------------------
+  // The export format of `location` is described in README.md; LOCATION_HELP is the
+  // short version that travels inside every export.
+  const LOCATION_HELP = 'Each location points into the markdown source as it was loaded, not into the '
+    + 'rendered text. Lines and columns count from 1; columns count Unicode code points; end_column is '
+    + 'exclusive. source_text is the raw markdown at that place (text is how it looked on screen). '
+    + 'Check before you edit: source lines start_line..end_line, joined with "\\n", equal '
+    + 'before + source_text + after. If exact is false the place inside those lines is not known: '
+    + 'look for text there, and ask the reviewer when it does not occur exactly once.';
+
+  const lineStartAt = (offset) => sourceMarkdown.lastIndexOf('\n', offset - 1) + 1;
+  const lineEndAt = (offset) => {
+    const k = sourceMarkdown.indexOf('\n', offset);
+    return k === -1 ? sourceMarkdown.length : k;
+  };
+
+  // The markdown between two offsets, with the rest of its first and last line.
+  function lineContent(from, to) {
+    return {
+      before: sourceMarkdown.slice(lineStartAt(from), from),
+      source_text: sourceMarkdown.slice(from, to),
+      after: sourceMarkdown.slice(to, lineEndAt(to))
+    };
+  }
+
+  function toLocation([from, to], exact) {
+    const lineOf = (offset) => sourceMarkdown.slice(0, offset).split('\n').length;
+    const columnOf = (offset) => [...sourceMarkdown.slice(lineStartAt(offset), offset)].length + 1;
+    return {
+      exact,
+      start_line: lineOf(from), start_column: columnOf(from),
+      end_line: lineOf(to), end_column: columnOf(to),
+      ...lineContent(from, to)
+    };
+  }
+
+  // Offsets of a piece of visible text. Trimmed, because its ends must be
+  // non-whitespace: those always come from the source, never from the renderer.
+  function sourceSpan(shown) {
+    const { s, at } = shown.trim();
+    const last = at[at.length - 1];
+    // Shown differently than written means an escape, so two characters (\|).
+    return [at[0], last + (sourceMarkdown[last] === s[s.length - 1] ? 1 : 2)];
+  }
+
+  // All lines of the block: the honest answer when the place inside it is unknown.
+  function blockLocation(block) {
+    const known = block.visible.at.filter(o => o !== -1);
+    return toLocation([lineStartAt(known[0]), lineEndAt(known[known.length - 1])], false);
+  }
+
+  function occurrences(haystack, needle) {
+    const hits = [];
+    for (let k = haystack.indexOf(needle); k !== -1; k = haystack.indexOf(needle, k + 1)) hits.push(k);
+    return hits;
+  }
+
+  const samePlace = (x, y) => ['start_line', 'start_column', 'end_line', 'end_column'].every(k => x[k] === y[k]);
+  const sameContent = (x, y) => ['before', 'source_text', 'after'].every(k => x[k] === y[k]);
+
+  // Which occurrence of `text` in a block is meant? The saved location decides. If
+  // the document changed since, the same source lines elsewhere in the block will do.
+  // Without a saved location (exports from before it existed) the text must be unique.
+  // Returns its index in the visible text, or -1 with the location of the whole block.
+  function findText(block, text, saved) {
+    const places = occurrences(block.visible.s, text)
+      .map(hit => ({ hit, span: sourceSpan(block.visible.slice(hit, hit + text.length)) }));
+    let found = null;
+    if (saved && saved.exact) {
+      const alike = places.filter(p => sameContent(lineContent(...p.span), saved));
+      found = alike.length === 1 ? alike[0] : alike.find(p => samePlace(toLocation(p.span, true), saved));
+    }
+    if (!found && places.length === 1) found = places[0];
+    return found
+      ? { hit: found.hit, location: toLocation(found.span, true) }
+      : { hit: -1, location: blockLocation(block) };
+  }
+
+  // The text nodes that show document text, so without the ¶ numbers, annotation
+  // badges and proposed replacements that this tool adds.
+  function documentTextNodes(el) {
+    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    const nodes = [];
+    let n;
+    while ((n = walker.nextNode())) {
+      if (!n.parentElement.closest('.para-num, .hl-num, .hl-replacement')) nodes.push(n);
+    }
+    return nodes;
+  }
+
+  function locateSelection(range, pid, text) {
+    const block = currentBlocks.find(b => b.id === pid);
+    let shown = '', a = -1, b = -1;
+    documentTextNodes(docContent.querySelector(`[data-pid="${pid}"]`)).forEach(node => {
+      if (range.intersectsNode(node)) {
+        const from = node === range.startContainer ? range.startOffset : 0;
+        const to = node === range.endContainer ? range.endOffset : node.nodeValue.length;
+        if (from < to) { if (a === -1) a = shown.length + from; b = shown.length + to; }
+      }
+      shown += node.nodeValue;
+    });
+    // A rendered mermaid diagram shows other text than its source: there the best
+    // we can do is look for the label in the diagram's code.
+    if (shown !== block.visible.s) return findText(block, text).location;
+    return toLocation(sourceSpan(block.visible.slice(a, b)), true);
+  }
+
+  // Highlight a loaded annotation and set its location in the current document.
   function placeAnnotationInDOM(ann) {
     const pid = ann.paragraph_id;
     const el = pid ? docContent.querySelector(`[data-pid="${pid}"]`) : null;
     if (!el) return false;
     const target = ann.text;
-    if (!target) return false;
-    // Collect the paragraph's text-node stream (skipping existing highlights +
-    // the ¶ para-num), then find the target ACROSS node boundaries. The old code
-    // did indexOf within each single node, so an annotation whose text spans an
-    // inline element (a **bold** / *italic* / `code` run) failed to re-anchor on
-    // reload even though it was created fine — a silent create-succeeds-reload-loses.
-    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
-    const nodes = [];
-    let n;
-    while ((n = walker.nextNode())) {
-      if (n.parentElement.closest('.hl-comment, .hl-suggest, .hl-replacement')) continue;
-      if (n.parentElement.classList.contains('para-num')) continue;
-      nodes.push(n);
-    }
+    if (typeof target !== 'string' || !target) return false;
+    // Search the paragraph's text as a whole, ACROSS node boundaries: an annotation
+    // may span an inline element (a **bold** / *italic* / `code` run).
+    const block = currentBlocks.find(b => b.id === pid);
+    const nodes = documentTextNodes(el);
     const joined = nodes.map((x) => x.nodeValue).join('');
-    const idx = joined.indexOf(target);
-    if (idx === -1) return false;
+    const taken = [];
+    nodes.reduce((offset, node) => {
+      const end = offset + node.nodeValue.length;
+      if (node.parentElement.closest('.hl-comment, .hl-suggest')) taken.push([offset, end]);
+      return end;
+    }, 0);
+    const isFree = (hit) => !taken.some(([from, to]) => hit < to && hit + target.length > from);
+
+    // A rendered mermaid diagram shows other text than its source, so an index in the
+    // source says nothing about where to paint: take the first free occurrence there.
+    const { hit, location } = findText(block, target, ann.location);
+    const idx = hit !== -1 && joined === block.visible.s ? hit : occurrences(joined, target).find(isFree);
+    if (idx === undefined || !isFree(idx)) return false;
     const locate = (pos) => {
       let total = 0;
       for (const node of nodes) {
@@ -1271,6 +1463,7 @@
       return span;
     });
     if (!wraps.length) return false;
+    ann.location = location;
     const last = wraps[wraps.length - 1];
     const numBadge = document.createElement('span');
     numBadge.className = 'hl-num';
@@ -1288,20 +1481,22 @@
   }
 
   function loadAnnotationsData(data) {
-    let loaded = 0, skipped = 0;
+    let loaded = 0, skipped = 0, unsure = 0;
     const existingIds = new Set(annotations.map(a => a.id));
     data.annotations.forEach(a => {
-      if (existingIds.has(a.id)) a.id = nextId++;
+      // Ids end up in markup and selectors, so anything but a number is replaced.
+      if (!Number.isSafeInteger(a.id) || existingIds.has(a.id)) a.id = nextId++;
       else nextId = Math.max(nextId, a.id + 1);
+      existingIds.add(a.id);
       if (!a.kind) a.kind = 'comment';
       const placed = placeAnnotationInDOM(a);
-      if (placed) { annotations.push(a); loaded++; } else { skipped++; }
+      if (placed) { annotations.push(a); loaded++; if (!a.location.exact) unsure++; } else { skipped++; }
     });
     if (data.general_notes && !generalNotes.value.trim()) {
       generalNotes.value = data.general_notes;
     }
     renderAnnotations();
-    return { loaded, skipped };
+    return { loaded, skipped, unsure };
   }
 
   function updateCount() {
@@ -1378,7 +1573,7 @@
       header.innerHTML = `
         <div class="num-kind">
           <span class="caret" title="Uit-/inklappen"></span>
-          <span class="num">№ ${String(ann.id).padStart(2, '0')} · ${paraN}</span>
+          <span class="num">№ ${escapeHtml(String(ann.id).padStart(2, '0'))} · ${paraN}</span>
           <span class="kind-pill ${kindCls}">${kindLabel}</span>
         </div>
         <span class="author">${escapeHtml(ann.author || 'onbekend')}</span>
@@ -1655,10 +1850,11 @@
     if (text.length < 2) return;
     const id = nextId++;
     const paragraphId = currentRange._paraId;
+    const location = locateSelection(currentRange, paragraphId, text);
     const success = wrapRange(currentRange, id, kind);
     if (success) {
       const me = reviewerInput.value.trim() || 'onbekend';
-      const ann = { id, paragraph_id: paragraphId, text, kind,
+      const ann = { id, paragraph_id: paragraphId, location, text, kind,
         comment: '', author: me, created_at: new Date().toISOString() };
       if (kind === 'suggestion') ann.replacement = '';
       annotations.push(ann);
@@ -1878,6 +2074,7 @@
   function reportLoaded(result, data) {
     let msg = `${result.loaded} annotaties geladen`;
     if (result.skipped > 0) msg += ` (${result.skipped} niet gevonden)`;
+    if (result.unsure > 0) msg += ` — ${result.unsure} zonder zekere plek (de tekst komt vaker voor in de alinea)`;
     const mismatch = sourceMismatch(data);
     if (mismatch) msg += ' — let op: ' + mismatch;
     showToast(msg, !!mismatch);
@@ -1985,8 +2182,10 @@
       exported_at: new Date().toISOString(),
       reviewer: reviewerInput.value.trim() || 'onbekend',
       general_notes: generalNotes.value.trim(),
+      location_help: LOCATION_HELP,
       annotations: annotations.map(a => ({
         id: a.id, paragraph_id: a.paragraph_id,
+        location: a.location,
         kind: a.kind || 'comment',
         text: a.text,
         replacement: a.replacement || '',
