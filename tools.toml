@@ -133,3 +133,10 @@ title       = "week-time-blocks"
 icon        = "🗓️"
 category    = "tools"
 description = "Teken je ideale week: sleep blokken en vaste taken in een weekrooster, koppel ze aan je eigen domeinen en goals, en zie hoeveel uur elk krijgt. Exporteer en importeer als JSON-bestand; alles blijft in je browser."
+
+[[tool]]
+file        = "util-oliebollenproeverij.html"
+title       = "Oliebollenproeverij"
+icon        = "🍩"
+category    = "tools"
+description = "Ga met een groep langs de oliebollenkramen: iedereen scoort op de eigen telefoon en legt de kraam vast met GPS of een tik op de kaart. Stuur de scores als link, voeg ze samen en bekijk de ranglijst, de smaakprofielen en wie jouw smaak deelt."

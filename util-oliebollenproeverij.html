@@ -1,0 +1,649 @@
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Oliebollenproeverij</title>
+<!--
+  util-oliebollenproeverij.html: met een groep langs oliebollenkramen, ieder scoort op de eigen telefoon.
+  Eén bestand, geen build, alleen Leaflet van een CDN. Er is geen server: scores staan in
+  localStorage en reizen als link. Alles zit in het deel achter de #, en dat stuurt een browser
+  nooit naar een server.
+
+  Datamodel
+    persoon = { pid, name, ts, r: [beoordeling] }     ts = laatste wijziging van deze persoon
+    beoordeling = { id, nr, kraam, lat, lon, s: [5 × 1..5], c: 1..10, zin }
+    Het kraamnummer (nr) koppelt de beoordelingen van verschillende telefoons aan elkaar.
+  Opslag (localStorage): ob-me (persoon), ob-group (ontvangen personen), ob-moves (correcties van
+  kraamnummers), ob-draft (half ingevuld formulier). Steeds vers gelezen, nooit in het geheugen
+  gehouden: elke aangetikte link opent een nieuw tabblad en die mogen elkaar niet overschrijven.
+-->
+<style>
+  :root { --bg:#eef1f7; --card:#fff; --ink:#1b2440; --dim:#59627c; --line:#d3d9e6;
+    --blue:#22387f; --red:#c21f32; --bol:#b0640c; }
+  * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  html { scroll-padding-bottom:6rem; }
+  [hidden] { display:none !important; }
+  body { margin:0; background:var(--bg); color:var(--ink);
+    font:16px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+    padding-bottom:calc(5rem + env(safe-area-inset-bottom)); }
+  .awning { height:28px; background:repeating-linear-gradient(90deg,var(--red) 0 24px,#fff 24px 48px);
+    --m:linear-gradient(#000 0 0) 0 0/100% 16px no-repeat, radial-gradient(circle 12px at 12px 0,#000 97%,transparent) 0 16px/24px 12px repeat-x;
+    -webkit-mask:var(--m); mask:var(--m); }
+  main, header { max-width:34rem; margin:0 auto; padding:0 1rem; }
+  header { display:flex; align-items:center; justify-content:space-between; gap:.75rem; padding-top:.5rem; }
+  h1 { font-size:1.35rem; font-weight:800; letter-spacing:-.02em; margin:0; }
+  h2 { font-size:1.15rem; margin:1.6rem 0 .6rem; }
+  h3 { font-size:1.05rem; margin:0; }
+  p { margin:.4rem 0; } .mid { text-align:center; } .dim { color:var(--dim); font-size:.9rem; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:1rem; margin:.8rem 0; }
+  button, select, input, textarea { font:inherit; color:inherit; }
+  button { min-height:44px; border:1px solid var(--line); background:#fff; border-radius:10px; padding:.5rem .9rem; font-weight:600; cursor:pointer; }
+  button.main { background:var(--blue); border-color:var(--blue); color:#fff; width:100%; min-height:52px; font-size:1.05rem; }
+  button.link { border:0; background:none; color:var(--blue); padding:.25rem .4rem; text-decoration:underline; }
+  button:disabled { opacity:.5; }
+  :focus-visible { outline:3px solid #6f8df0; outline-offset:2px; }
+  input[type=text], textarea { width:100%; border:1px solid #9aa4bd; border-radius:10px; padding:.65rem .75rem; background:#fff; }
+  label.f { display:block; font-weight:600; margin:.9rem 0 .3rem; }
+  .row { display:flex; gap:.6rem; align-items:center; flex-wrap:wrap; } .grow { flex:1; min-width:0; }
+  .stepper { display:flex; align-items:center; gap:.4rem; }
+  .stepper output { font-size:1.7rem; font-weight:800; min-width:2ch; text-align:center; }
+  .stepper button { width:48px; font-size:1.3rem; padding:0; }
+  .map { height:240px; border-radius:10px; margin:.6rem 0; background:#dde3ee; border:1px solid var(--line); z-index:0; }
+  #resmap { height:320px; }
+  .map .pin { background:var(--blue); color:#fff; border:2px solid #fff; border-radius:50%; box-shadow:0 1px 4px #0007;
+    display:grid; place-items:center; font-weight:800; font-size:15px; }
+  .map .pin.win { background:var(--red); }
+  fieldset { border:0; padding:0; margin:1.15rem 0 0; min-width:0; scroll-margin-top:1rem; }
+  legend { font-weight:700; padding:0; margin-bottom:.35rem; }
+  .opts { display:grid; grid-template-columns:repeat(5,1fr); gap:.4rem; }
+  .opts label { position:relative; }
+  .opts input { position:absolute; inset:0; opacity:0; width:100%; height:100%; margin:0; cursor:pointer; }
+  .opts span { display:grid; place-items:center; height:46px; border:1px solid #9aa4bd; border-radius:10px; font-weight:700; background:#fff; }
+  .opts input:checked + span { background:var(--blue); border-color:var(--blue); color:#fff; }
+  .opts input:focus-visible + span { outline:3px solid #6f8df0; outline-offset:2px; }
+  .ends { display:flex; justify-content:space-between; gap:1.5rem; font-size:.82rem; color:var(--dim); margin-top:.25rem; line-height:1.3; }
+  .ends span:last-child { text-align:right; }
+  .miss legend::after { content:" · nog kiezen"; color:var(--red); font-weight:600; }
+  .err { color:var(--red); font-weight:600; }
+  nav { position:fixed; inset:auto 0 0; background:#fff; border-top:1px solid var(--line); display:flex; justify-content:center; padding-bottom:env(safe-area-inset-bottom); z-index:1000; }
+  nav button { flex:1; max-width:11rem; border:0; border-radius:0; min-height:56px; color:var(--dim); border-top:3px solid transparent; padding:.3rem; }
+  nav button[aria-current=page] { color:var(--blue); border-top-color:var(--blue); }
+  #toast { pointer-events:none; position:fixed; left:1rem; right:1rem; bottom:calc(5rem + env(safe-area-inset-bottom)); max-width:32rem; margin:auto;
+    background:var(--ink); color:#fff; padding:.8rem 1rem; border-radius:10px; z-index:1100; }
+  .grade { font-size:1.5rem; font-weight:800; font-variant-numeric:tabular-nums; }
+  .hero { background:var(--blue); color:#fff; border:0; } .hero .grade { font-size:3rem; line-height:1.1; }
+  .hero h2 { margin:.1rem 0; font-size:1.5rem; }
+  .rank { border-top:1px solid var(--line); padding:.7rem 0 .5rem; } .rank:first-of-type { border:0; }
+  .rank .row { flex-wrap:nowrap; align-items:baseline; }
+  .strip { display:grid; grid-template-columns:repeat(10,1fr); align-items:end; border-bottom:1px solid #9aa4bd; min-height:14px; position:relative; margin-top:.3rem; }
+  .strip div { display:flex; flex-direction:column; align-items:center; gap:2px; padding-bottom:2px; }
+  .strip i { width:10px; height:10px; border-radius:50%; background:var(--bol); }
+  .strip u { position:absolute; bottom:-5px; width:3px; height:10px; margin-left:-1.5px; background:var(--ink); border-radius:2px; }
+  .ticks { display:grid; grid-template-columns:repeat(10,1fr); text-align:center; font-size:.75rem; color:var(--dim); margin-top:4px; }
+  svg.radar { display:block; width:100%; max-width:300px; margin:.3rem auto; }
+  svg.radar text { font-size:11.5px; fill:var(--ink); }
+  .chips { display:flex; flex-wrap:wrap; gap:.4rem; margin:.5rem 0; }
+  .chip { display:inline-flex; align-items:center; gap:.4rem; border-radius:22px; font-size:.9rem; padding:.3rem .8rem; }
+  .chip[aria-pressed=true] { border:2px solid var(--blue); background:#e8edfb; }
+  #tasteof { width:100%; min-height:46px; border:1px solid #9aa4bd; border-radius:10px; background:#fff; padding:0 .6rem; }
+  .taste { list-style:none; padding:0; } .taste li { margin:.8rem 0; }
+  .bar { height:8px; background:#e6eaf3; border-radius:4px; margin:.2rem 0; } .bar i { display:block; height:100%; min-width:2px; background:var(--bol); border-radius:4px; }
+  q { quotes:"“" "”"; } .quotes { list-style:none; padding:0; margin:.5rem 0; } .quotes li { margin:.35rem 0; }
+  .scroll { overflow-x:auto; } table { border-collapse:collapse; width:100%; font-size:.88rem; font-variant-numeric:tabular-nums; }
+  th, td { padding:.35rem .4rem; text-align:center; border-top:1px solid var(--line); } th:first-child, td:first-child { text-align:left; }
+  thead th { border:0; color:var(--dim); font-weight:600; } td select { min-height:40px; border-radius:8px; border:1px solid var(--line); background:#fff; }
+  summary { cursor:pointer; font-weight:600; min-height:40px; display:flex; align-items:center; color:var(--blue); }
+  summary::before { content:"▸"; margin-right:.5rem; } details[open] > summary::before { content:"▾"; }
+  .people { list-style:none; padding:0; margin:.3rem 0; } .people li { display:flex; justify-content:space-between; align-items:center; min-height:44px; }
+  ul.tips { padding-left:1.2rem; margin:.3rem 0; } ul.tips li { margin:.3rem 0; }
+</style>
+</head>
+<body>
+<div class="awning"></div>
+<header><h1>Oliebollenproeverij</h1><button class="link" id="who" hidden></button></header>
+<main>
+  <section id="t-name" hidden>
+    <form class="card" id="nameform">
+      <label class="f" for="name" style="margin-top:0">Hoe heet je?</label>
+      <input type="text" id="name" maxlength="20" autocomplete="given-name" required>
+      <p class="dim">Alleen je voornaam. Je scores blijven op deze telefoon tot je ze zelf verstuurt.</p>
+      <button class="main">Beginnen</button>
+    </form>
+  </section>
+
+  <section id="t-proef" hidden>
+    <details class="card" id="rules"><summary>Spelregels</summary>
+      <ul class="tips">
+        <li>Neem overal <b>dezelfde soort</b> oliebol. Een halve is genoeg.</li>
+        <li>Neem de eerste hap <b>zonder poedersuiker</b>: suiker verstopt de smaak.</li>
+        <li>Scoor <b>in stilte</b>. Praten mag als iedereen op Bewaar heeft gedrukt.</li>
+        <li>Een <b>3</b> betekent: prima, niks mis mee. Durf ook een 1 of een 5 te geven.</li>
+        <li>Laat je niet foppen door een warme bol: die lijkt al snel lekkerder.</li>
+        <li>Neem een slok water voor de volgende kraam.</li>
+      </ul>
+    </details>
+    <form id="form" novalidate>
+      <div class="card">
+        <div class="row" style="justify-content:space-between">
+          <h3 id="nrlabel">Kraam nummer</h3>
+          <div class="stepper" role="group" aria-labelledby="nrlabel">
+            <button type="button" id="nrmin" aria-label="Lager nummer">−</button><output id="nr">1</output><button type="button" id="nrplus" aria-label="Hoger nummer">+</button>
+          </div>
+        </div>
+        <p class="dim">Spreek het nummer met elkaar af. Daarmee horen jullie scores bij dezelfde kraam.</p>
+        <label class="f" for="kraam">Naam van de kraam</label>
+        <input type="text" id="kraam" maxlength="40" placeholder="Mag leeg blijven" autocomplete="off">
+        <label class="f" style="margin-bottom:.5rem">Waar staat de kraam?</label>
+        <button type="button" id="gps" style="width:100%">📍 Ik sta nu bij de kraam</button>
+        <div id="formmap" class="map"></div>
+        <p id="locmsg" class="dim" role="status"></p>
+      </div>
+      <div class="card">
+        <h3>Hoe is de oliebol?</h3>
+        <div id="axes"></div>
+      </div>
+      <div class="card">
+        <fieldset id="f-c" style="margin-top:0"><legend>Eindcijfer</legend>
+          <p class="dim" style="margin-top:0">Puur op gevoel. Het hoeft niet te kloppen met wat je hierboven gaf.</p>
+          <div class="opts" id="cijfers"></div></fieldset>
+        <label class="f" for="zin">Deze oliebol in één zin</label>
+        <textarea id="zin" rows="2" maxlength="140" placeholder="Smaakt naar kermis in de regen"></textarea>
+      </div>
+      <p id="formerr" class="err" role="alert"></p>
+      <button class="main" id="save">Bewaar oliebol</button>
+      <p class="mid"><button type="button" class="link" id="cancel" hidden>Annuleer aanpassen</button></p>
+    </form>
+  </section>
+
+  <section id="t-mijn" hidden><div id="mine"></div></section>
+  <section id="t-uitslag" hidden>
+    <div id="result"></div>
+    <div class="card">
+      <h3>Scores toevoegen</h3>
+      <p>Tik in WhatsApp op de link van een proever, dan komen de scores er vanzelf bij. Lukt dat niet? Plak hier de berichten, het mogen er meer tegelijk zijn.</p>
+      <textarea id="paste" rows="3" aria-label="Geplakte berichten met links"></textarea>
+      <button id="addpaste" style="margin-top:.5rem">Voeg toe</button>
+    </div>
+    <div id="resmapwrap" hidden><h2>Op de kaart</h2><div id="resmap" class="map"></div></div>
+    <div id="result2"></div>
+  </section>
+</main>
+<nav id="nav" hidden>
+  <button data-tab="proef">Proeven</button><button data-tab="mijn">Mijn bollen</button><button data-tab="uitslag">Uitslag</button>
+</nav>
+<div id="toast" role="status" hidden></div>
+
+<script>
+"use strict";
+const AXES = [
+  ["Uiterlijk",   "bleek, verbrand of zielig", "goudbruin en bol, meteen trek"],
+  ["Korst",       "slap of taai",              "dun en krokant"],
+  ["Binnenkant",  "klef, compact of droog",    "luchtig en gaar"],
+  ["Smaak",       "flauw of veel te zoet",     "vol en precies goed"],
+  ["Niet te vet", "servet doorweekt",          "schone vingers"],
+];
+const START = [52.5126, 6.0936];      // Zwolle: alleen het beginbeeld van de kaart zonder GPS
+const FAR_M = 150;                    // zover uit elkaar = waarschijnlijk een verkeerd kraamnummer
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => "&#" + c.charCodeAt(0) + ";");
+const n1 = (x) => (Math.round(x * 10) / 10).toFixed(1).replace(".", ",");
+const mean = (a) => a.reduce((x, y) => x + y, 0) / a.length;
+const plural = (n, one, more) => `${n} ${n === 1 ? one : more}`;
+const upTo = (n) => Array.from({ length: n }, (_, i) => i + 1);
+const newId = () => Array.from(crypto.getRandomValues(new Uint8Array(8)), (b) => (b % 36).toString(36)).join("");
+
+// ── Opslag ──────────────────────────────────────────────────────────────────
+const mem = {}; let storageOk = true;
+function get(key, dflt) {
+  try { const v = localStorage.getItem("ob-" + key); if (v != null) return JSON.parse(v); } catch (_) { storageOk = false; }
+  return key in mem ? JSON.parse(mem[key]) : dflt;
+}
+function put(key, val) {
+  const s = JSON.stringify(val);
+  try { localStorage.setItem("ob-" + key, s); delete mem[key]; } catch (_) { storageOk = false; mem[key] = s; }
+}
+function del(key) { try { localStorage.removeItem("ob-" + key); } catch (_) {} delete mem[key]; }
+function changeMe(fn) { const me = get("me"); fn(me); me.ts = Date.now(); put("me", me); }
+
+// ── Link maken en lezen ─────────────────────────────────────────────────────
+// Alfabet zonder _ * ~: WhatsApp leest die als opmaak. De E aan het eind bewijst dat de link heel is.
+const pack = (p) => [p.pid, p.name, p.ts, p.r.map((r) => [r.id, r.nr, r.kraam,
+  r.lat == null ? null : Math.round(r.lat * 1e5), r.lon == null ? null : Math.round(r.lon * 1e5), r.s.join(""), r.c, r.zin])];
+function unpack(a) {      // invoer van buiten: alles controleren
+  const str = (v, n) => String(v ?? "").slice(0, n);
+  const int = (v, lo, hi) => { if (!Number.isInteger(v) || v < lo || v > hi) throw new Error("waarde"); return v; };
+  const r = a[3].slice(0, 60).map((x) => {
+    const s = [...str(x[5], 9)].map(Number);
+    if (s.length !== 5) throw new Error("assen");
+    const loc = x[3] != null && x[4] != null;
+    return { id: str(x[0], 12), nr: int(x[1], 1, 99), kraam: str(x[2], 40),
+      lat: loc ? int(x[3], -90e5, 90e5) / 1e5 : null, lon: loc ? int(x[4], -180e5, 180e5) / 1e5 : null,
+      s: s.map((v) => int(v, 1, 5)), c: int(x[6], 1, 10), zin: str(x[7], 140) };
+  });
+  const pid = str(a[0], 12), name = str(a[1], 20);
+  if (!/^[a-z0-9]+$/.test(pid) || !name || r.some((x) => !/^[a-z0-9]+$/.test(x.id))) throw new Error("persoon");
+  return { pid, name, ts: int(a[2], 0, 1e14), r };
+}
+const pipe = async (bytes, stream) => new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(stream)).arrayBuffer());
+async function makeLink(kind, persons, moves = {}) {
+  let bytes = new TextEncoder().encode(JSON.stringify([1, kind, persons.map(pack), Object.entries(moves).map(([id, m]) => [id, m.from, m.to])])), tag = "j";
+  try { bytes = await pipe(bytes, new CompressionStream("deflate-raw")); tag = "z"; } catch (_) { /* oude browser: ongecomprimeerd */ }
+  let bin = ""; for (const b of bytes) bin += String.fromCharCode(b);
+  return location.href.split("#")[0] + "#d=" + tag + btoa(bin).replace(/\+/g, "-").replace(/\//g, ".").replace(/=+$/, "") + "E";
+}
+async function readLink(tag, body) {
+  const bin = atob(body.slice(0, -1).replace(/-/g, "+").replace(/\./g, "/"));
+  let bytes = Uint8Array.from(bin, (c) => c.charCodeAt(0));
+  if (tag === "z") bytes = await pipe(bytes, new DecompressionStream("deflate-raw"));
+  const [v, kind, persons, moves] = JSON.parse(new TextDecoder().decode(bytes));
+  if (v !== 1 || !["p", "g"].includes(kind)) throw new Error("versie");
+  return { kind, persons: persons.slice(0, 40).map(unpack), moves: moves.slice(0, 500).filter(([id, a, b]) => /^[a-z0-9]{1,12}$/.test(id) && [a, b].every((n) => Number.isInteger(n) && n > 0 && n < 100)) };
+}
+// Verwerkt alle links in een tekst. Een persoon wordt in zijn geheel vervangen als de nieuwe set
+// recenter is, dus twee keer dezelfde link geeft nooit dubbele scores.
+async function receive(text) {
+  const found = [...text.matchAll(/#d=([zj])([A-Za-z0-9.\-]+E)(?![A-Za-z0-9\-])/g)];
+  const read = [], names = []; let bad = (text.match(/#d=/g) || []).length - found.length, group = false, own = false;
+  for (const m of found) { try { read.push(await readLink(m[1], m[2])); } catch (_) { bad++; } }
+  const me = get("me"), g = get("group", {}), fixes = get("moves", {});
+  for (const { kind, persons, moves } of read) {
+    if (kind === "g") { group = true; for (const [id, from, to] of moves) fixes[id] = { from, to }; }
+    for (const p of persons) {
+      if (me && p.pid === me.pid) { own = true; continue; }      // van jezelf is deze telefoon de bron
+      if (!g[p.pid] || p.ts > g[p.pid].ts) g[p.pid] = p;
+      names.push(p.name);
+    }
+  }
+  put("group", g); put("moves", fixes);
+  return { names, bad, group, own, any: read.length > 0 };
+}
+function receivedText(r) {
+  const out = [];
+  if (r.group) out.push("De uitslag staat klaar."); else if (r.names.length) out.push(`Toegevoegd: ${r.names.join(", ")}.`);
+  if (r.own && !r.group) out.push("Je eigen scores stonden er al in.");
+  if (r.bad) out.push(`${plural(r.bad, "link was", "links waren")} niet compleet. Vraag om die opnieuw te sturen.`);
+  return out.join(" ") || "Geen link met scores gevonden. Plak het hele bericht.";
+}
+
+// ── Samenvoegen ─────────────────────────────────────────────────────────────
+function rawPersons() {
+  const me = get("me"), g = get("group", {});
+  if (me) g[me.pid] = me;
+  return Object.values(g).filter((p) => p.r.length).sort((a, b) => a.name.localeCompare(b.name, "nl"));
+}
+// Verbeterde kraamnummers staan los van de scores en gaan mee in de uitslaglink. Een verbetering
+// geldt alleen zolang de proever het nummer niet zelf wijzigt.
+function persons() {
+  const moves = get("moves", {});
+  return rawPersons().map((p) => ({ ...p, r: p.r.map((r) => {
+    const m = moves[r.id];
+    return { ...r, raw: r.nr, nr: m && m.from === r.nr ? m.to : r.nr };
+  }) }));
+}
+function move(rid, to) {
+  const moves = get("moves", {}), p = persons().find((q) => q.r.some((r) => r.id === rid)), r = p.r.find((x) => x.id === rid);
+  const other = p.r.find((x) => x.nr === to && x.id !== rid);
+  moves[rid] = { from: r.raw, to };
+  if (other) moves[other.id] = { from: other.raw, to: r.nr };   // zelfde proever: omwisselen
+  put("moves", moves);
+}
+const median = (a) => { const s = [...a].sort((x, y) => x - y), h = s.length >> 1; return s.length % 2 ? s[h] : (s[h - 1] + s[h]) / 2; };
+function metres(a, b) {
+  const k = Math.PI / 180, x = (b.lon - a.lon) * k * Math.cos((a.lat + b.lat) / 2 * k), y = (b.lat - a.lat) * k;
+  return Math.hypot(x, y) * 6371000;
+}
+function stalls(ps) {
+  const by = new Map();
+  for (const p of ps) for (const r of p.r) { if (!by.has(r.nr)) by.set(r.nr, []); by.get(r.nr).push({ ...r, who: p.name, pid: p.pid }); }
+  return [...by].map(([nr, rs]) => {
+    const count = {}; rs.forEach((r) => { const k = r.kraam.trim(); if (k) count[k] = (count[k] || 0) + 1; });
+    const name = Object.keys(count).sort((a, b) => count[b] - count[a])[0] || `Kraam ${nr}`;
+    const loc = rs.filter((r) => r.lat != null);
+    const pos = loc.length ? { lat: median(loc.map((r) => r.lat)), lon: median(loc.map((r) => r.lon)) } : null;
+    const cs = rs.map((r) => r.c), ax = AXES.map((_, i) => mean(rs.map((r) => r.s[i])));
+    return { nr, rs, name, pos, c: mean(cs), ax, axm: mean(ax), spread: Math.max(...cs) - Math.min(...cs),
+      far: pos ? loc.filter((r) => metres(r, pos) > FAR_M).map((r) => r.who) : [], enough: rs.length * 2 >= ps.length };
+  }).sort((a, b) => b.enough - a.enough || b.c - a.c || b.axm - a.axm);
+}
+
+// ── Kaarten ─────────────────────────────────────────────────────────────────
+// Leaflet laadt op de achtergrond: met slecht bereik moet scoren gewoon kunnen.
+let mapsReady = false;
+const loadTag = (tag, props) => new Promise((ok, no) => document.head.append(Object.assign(document.createElement(tag), props, { crossOrigin: "", onload: ok, onerror: no })));
+Promise.all([
+  loadTag("link", { rel: "stylesheet", href: "https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css", integrity: "sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" }),
+  loadTag("script", { src: "https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js", integrity: "sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" }),
+]).then(() => { mapsReady = true; go(tab, true); }, () => {});
+function makeMap(el) {
+  $(el).innerHTML = mapsReady ? "" : '<p class="dim" style="padding:1rem">De kaart wordt geladen. Blijft dit staan? Controleer je internet en open de pagina opnieuw. Scoren kan gewoon.</p>';
+  if (!mapsReady) return null;
+  const m = L.map(el).setView(START, 14);
+  L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19,
+    attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>-bijdragers' }).addTo(m);
+  return m;
+}
+const pin = (nr, win) => L.divIcon({ className: "pin" + (win ? " win" : ""), html: String(nr), iconSize: [32, 32] });
+let fmap, fpin, facc, rmap, rlayer, watch = null, watchTimer = null;
+
+function showFormMap(center) {
+  if (!fmap) {
+    fmap = makeMap("formmap");
+    if (fmap) fmap.on("click", (e) => { stopGPS(); setLoc(e.latlng.lat, e.latlng.lng, null); });
+  }
+  if (!fmap) return;
+  fmap.invalidateSize();
+  if (fpin) fpin.remove(); if (facc) facc.remove(); fpin = facc = null;
+  if (draft.lat != null) {
+    const at = [draft.lat, draft.lon];
+    if (draft.acc) facc = L.circle(at, { radius: draft.acc, color: "#22387f", weight: 1, fillOpacity: .1 }).addTo(fmap);
+    fpin = L.marker(at, { icon: pin(draft.nr), interactive: false }).addTo(fmap);
+    if (center) fmap.setView(at, Math.max(fmap.getZoom(), 17));
+  } else if (center) {
+    const last = (get("me")?.r || []).filter((r) => r.lat != null).pop();
+    fmap.setView(last ? [last.lat, last.lon] : START, last ? 16 : 14);
+  }
+}
+function locText() {
+  $("locmsg").className = "dim";
+  $("locmsg").textContent = draft.lat == null ? "Of tik op de kaart waar de kraam staat."
+    : draft.acc ? `Plek vastgelegd met GPS, op ${draft.acc} meter nauwkeurig. Klopt het niet? Tik op de juiste plek op de kaart.`
+    : "Plek vastgelegd. Tik ergens anders om hem te verplaatsen.";
+}
+function setLoc(lat, lon, acc) {       // acc = nauwkeurigheid in meters, null na een tik op de kaart
+  Object.assign(draft, { lat, lon, acc }); put("draft", draft); locText(); showFormMap(acc != null);
+}
+// Eén meting, geen spoor: luister hooguit 20 seconden en houd de nauwkeurigste positie.
+function startGPS() {
+  if (!("geolocation" in navigator)) return gpsFail("Deze browser heeft geen GPS. Tik op de kaart waar de kraam staat.");
+  stopGPS(); let best = Infinity;
+  $("gps").disabled = true; $("gps").textContent = "📍 Locatie zoeken…";
+  watchTimer = setTimeout(() => { stopGPS(); if (best === Infinity) gpsFail("Geen locatie gevonden. Tik op de kaart waar de kraam staat."); }, 20000);
+  watch = navigator.geolocation.watchPosition((pos) => {
+    const { latitude, longitude, accuracy } = pos.coords;
+    if (accuracy < best) { best = accuracy; setLoc(latitude, longitude, Math.max(1, Math.round(accuracy))); }
+    if (best <= 15) stopGPS();
+  }, (e) => { if (e.code === 1) { stopGPS(); gpsFail("Je browser mag je locatie niet zien. Sta het toe, of tik op de kaart waar de kraam staat."); } },
+  { enableHighAccuracy: true, maximumAge: 0, timeout: 15000 });
+}
+function stopGPS() {
+  if (watch != null) navigator.geolocation.clearWatch(watch);
+  clearTimeout(watchTimer); watch = null; $("gps").disabled = false; $("gps").textContent = "📍 Ik sta nu bij de kraam";
+}
+function gpsFail(t) { $("locmsg").className = "err"; $("locmsg").textContent = t; }
+
+// ── Formulier ───────────────────────────────────────────────────────────────
+let draft, askedNoLoc = false;
+const opts = (name, n) => upTo(n).map((v) =>
+  `<label><input type="radio" name="${name}" value="${v}"><span>${v}</span></label>`).join("");
+$("axes").innerHTML = AXES.map(([t, lo, hi], i) => `<fieldset id="f-s${i}"><legend>${t}</legend><div class="opts">${opts("s" + i, 5)}</div>
+  <div class="ends"><span>1: ${lo}</span><span>5: ${hi}</span></div></fieldset>`).join("");
+$("cijfers").innerHTML = opts("c", 10);
+
+const freshDraft = () => ({ edit: null, nr: Math.min(99, Math.max(0, ...get("me").r.map((r) => r.nr)) + 1),
+  kraam: "", lat: null, lon: null, acc: null, s: [0, 0, 0, 0, 0], c: 0, zin: "" });
+const setDraft = (d) => put("draft", draft = d);
+const dirty = () => draft && (draft.kraam || draft.zin || draft.c || draft.lat != null || draft.s.some(Boolean));
+function fillForm() {
+  $("nr").textContent = draft.nr; $("kraam").value = draft.kraam; $("zin").value = draft.zin;
+  for (const el of $("form").querySelectorAll("input[type=radio]"))
+    el.checked = +el.value === (el.name === "c" ? draft.c : draft.s[+el.name[1]]);
+  $("form").querySelectorAll(".miss").forEach((e) => e.classList.remove("miss"));
+  $("formerr").textContent = ""; $("cancel").hidden = !draft.edit; askedNoLoc = false;
+  $("save").textContent = draft.edit ? "Bewaar aanpassing" : "Bewaar oliebol";
+  locText();
+}
+$("form").addEventListener("input", (e) => {
+  const t = e.target;
+  if (t.type === "radio") { if (t.name === "c") draft.c = +t.value; else draft.s[+t.name[1]] = +t.value; t.closest("fieldset").classList.remove("miss"); }
+  else draft[t.id] = t.value;
+  put("draft", draft);
+});
+function step(d) { draft.nr = Math.min(99, Math.max(1, draft.nr + d)); $("nr").textContent = draft.nr; $("formerr").textContent = ""; put("draft", draft); showFormMap(false); }
+$("nrmin").onclick = () => step(-1); $("nrplus").onclick = () => step(1);
+$("gps").onclick = startGPS;
+$("cancel").onclick = () => { stopGPS(); setDraft(freshDraft()); go("mijn"); };
+$("form").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const miss = [...draft.s.map((v, i) => v ? null : "f-s" + i), draft.c ? null : "f-c"].filter(Boolean);
+  if (miss.length) {
+    miss.forEach((id) => $(id).classList.add("miss"));
+    $("formerr").textContent = `Nog ${plural(miss.length, "score", "scores")} kiezen.`;
+    return $(miss[0]).scrollIntoView({ behavior: "smooth", block: "center" });
+  }
+  if (get("me").r.some((r) => r.nr === draft.nr && r.id !== draft.edit)) {
+    $("formerr").textContent = `Je hebt kraam ${draft.nr} al beoordeeld. Kies bovenaan een ander nummer, of pas die score aan bij Mijn bollen.`; return;
+  }
+  if (draft.lat == null && !askedNoLoc) {
+    askedNoLoc = true; $("formerr").textContent = "Er is nog geen plek op de kaart. Druk nog een keer op Bewaar om zonder plek te bewaren."; return;
+  }
+  stopGPS();
+  const { edit, ...r } = draft; r.id = edit || newId(); r.kraam = r.kraam.trim(); r.zin = r.zin.trim();
+  changeMe((me) => { me.r = me.r.filter((x) => x.id !== r.id).concat(r).sort((a, b) => a.nr - b.nr); });
+  setDraft(freshDraft());
+  toast(`Kraam ${r.nr} is bewaard.`); go("mijn");
+});
+
+// ── Mijn bollen ─────────────────────────────────────────────────────────────
+async function renderMine() {
+  const me = get("me");
+  const list = me.r.map((r) => `<div class="card"><div class="row" style="flex-wrap:nowrap"><div class="grow"><h3>${r.nr}. ${esc(r.kraam || "Kraam " + r.nr)}</h3>
+    ${r.zin ? `<p><q>${esc(r.zin)}</q></p>` : ""}<p class="dim">${AXES.map((a, i) => `${a[0]} ${r.s[i]}`).join(" · ")}${r.lat == null ? " · geen plek" : ""}</p></div>
+    <div class="grade">${r.c}</div></div><button class="link" data-edit="${r.id}">Aanpassen</button><button class="link" data-del="${r.id}">Verwijderen</button></div>`).join("");
+  $("mine").innerHTML = (storageOk ? "" : `<p class="err">Deze browser bewaart niets, bijvoorbeeld door een privévenster. Verstuur je scores voor je de pagina sluit.</p>`)
+    + (me.r.length ? `<h2>${plural(me.r.length, "oliebol", "oliebollen")} geproefd</h2>${list}
+      <div class="card"><h3>Klaar met proeven?</h3><p>Stuur je scores naar degene die alles samenvoegt. Heb je later iets veranderd? Stuur ze dan gewoon nog een keer.</p>
+      <button class="main" id="sendmine" disabled>Verstuur mijn scores</button><p class="mid"><button class="link" id="copymine" disabled>Kopieer als tekst</button></p></div>`
+      : `<div class="card"><h3>Nog niets geproefd</h3><p>Je beoordelingen komen hier te staan.</p></div>`)
+    + `<p class="mid"><button class="link" id="wipe">Wis alles op deze telefoon</button></p>`;
+  $("wipe").onclick = () => {
+    if (!confirm("Alle scores op deze telefoon wissen, ook die van anderen? Dit kan niet ongedaan worden gemaakt.")) return;
+    ["me", "group", "moves", "draft"].forEach(del);
+    draft = null; go("proef");
+  };
+  $("mine").querySelectorAll("[data-edit]").forEach((b) => b.onclick = () => {
+    if (dirty() && !draft.edit && !confirm("Je bent nog bezig met een oliebol. Die invoer weggooien?")) return;
+    const { id, ...r } = get("me").r.find((x) => x.id === b.dataset.edit);
+    stopGPS(); setDraft({ ...r, edit: id }); go("proef");
+  });
+  $("mine").querySelectorAll("[data-del]").forEach((b) => b.onclick = () => {
+    if (!confirm("Deze beoordeling verwijderen?")) return;
+    changeMe((m) => { m.r = m.r.filter((x) => x.id !== b.dataset.del); });
+    if (draft && (draft.edit === b.dataset.del || !dirty())) { setDraft(freshDraft()); }
+    renderMine();
+  });
+  if (me.r.length) wireShare("sendmine", "copymine", `🍩 Oliebollenscores van ${me.name} (${plural(me.r.length, "kraam", "kramen")}):`, await makeLink("p", [me]));
+}
+// De link is al klaar vóór de tik: Safari weigert delen als er eerst nog gerekend moet worden.
+function wireShare(sendId, copyId, intro, link) {
+  const text = intro + "\n" + link, send = $(sendId), copy = $(copyId);
+  if (!send) return;                    // intussen opnieuw getekend
+  const doCopy = async () => {
+    try { await navigator.clipboard.writeText(text); toast("Gekopieerd. Plak het in WhatsApp."); }
+    catch (_) { prompt("Kopieer deze tekst:", text); }
+  };
+  send.onclick = async () => {
+    if (!navigator.share) return doCopy();
+    try { await navigator.share({ text }); } catch (e) { if (e.name !== "AbortError") doCopy(); }
+  };
+  copy.onclick = doCopy; send.disabled = copy.disabled = false;
+}
+
+// ── Uitslag ─────────────────────────────────────────────────────────────────
+// lines: [{ v: [5 scores], color, width, dash, fill, op }], later = bovenop. labels: tekst per as.
+function radar(lines, labels, aria) {
+  const R = 82, cx = 150, cy = 108, pt = (i, v) => { const a = -Math.PI / 2 + i * 2 * Math.PI / 5; return [cx + Math.cos(a) * R * v / 5, cy + Math.sin(a) * R * v / 5].map((x) => x.toFixed(1)); };
+  const poly = (f) => AXES.map((_, i) => pt(i, f(i)).join(",")).join(" ");
+  return `<svg class="radar" viewBox="0 0 300 204" role="img" aria-label="${esc(aria)}">
+    ${upTo(5).map((v) => `<polygon points="${poly(() => v)}" fill="none" stroke="#d3d9e6"/>`).join("")}
+    ${AXES.map((_, i) => { const [x, y] = pt(i, 5); return `<line x1="${cx}" y1="${cy}" x2="${x}" y2="${y}" stroke="#d3d9e6"/>`; }).join("")}
+    ${lines.map((l) => `<polygon points="${poly((i) => l.v[i])}" fill="${l.fill ? l.color : "none"}" fill-opacity=".16" stroke="${l.color}" stroke-width="${l.width}" stroke-opacity="${l.op || 1}" stroke-dasharray="${l.dash || "none"}" stroke-linejoin="round"/>`).join("")}
+    ${AXES.map((a, i) => { const under = i === 1 || i === 4, [x, y] = pt(i, under ? 5.4 : 5.8), side = i === 0 ? "middle" : x > cx ? "start" : "end";
+      return `<text x="${x}" y="${+y + 4}" text-anchor="${side}">${a[0]}${labels ? `<tspan font-weight="700" ${under ? `x="${x}" dy="14"` : 'dx="4"'}>${labels[i]}</tspan>` : ""}</text>`; }).join("")}</svg>`;
+}
+const chip = (attr, on, html) => `<button class="chip" ${attr} aria-pressed="${on}">${html}</button>`;
+
+// Kramen naast elkaar, op gemiddelde. Hooguit drie tegelijk: meer lijnen zijn niet uit elkaar te houden.
+const SLOTS = [["#257de0", ""], ["#f47230", "7 4"], ["#00b894", "2 3"]];
+let cmp = null;        // kraamnummer per kleurplek, zodat een kraam zijn kleur houdt als een andere wegvalt
+function drawCompare(st) {
+  if (!cmp) cmp = SLOTS.map((_, i) => st[i]?.nr ?? null);
+  cmp = cmp.map((nr) => st.some((s) => s.nr === nr) ? nr : null);
+  const on = cmp.map((nr, i) => ({ s: st.find((s) => s.nr === nr), i })).filter((x) => x.s);
+  const key = (i) => `<svg width="22" height="8" aria-hidden="true"><line x1="0" y1="4" x2="22" y2="4" stroke="${SLOTS[i][0]}" stroke-width="3" stroke-dasharray="${SLOTS[i][1] || "none"}"/></svg>`;
+  $("compare").innerHTML = `<p class="dim">Gemiddelde van alle proevers. Kies hooguit drie kramen.</p>
+    ${radar(on.map(({ s, i }) => ({ v: s.ax, color: SLOTS[i][0], dash: SLOTS[i][1], width: 2.5 })), null, "Gemiddelde smaakprofielen van " + on.map((x) => x.s.name).join(", "))}
+    <div class="chips">${st.map((s) => { const i = cmp.indexOf(s.nr); return chip(`data-cmp="${s.nr}"`, i >= 0, (i >= 0 ? key(i) : "") + `${s.nr}. ${esc(s.name)}`); }).join("")}</div>
+    ${on.length ? `<div class="scroll"><table><thead><tr><th></th>${on.map(({ s, i }) => `<th>${key(i)}<br>${esc(s.name)}</th>`).join("")}</tr></thead><tbody>
+      ${AXES.map((a, k) => `<tr><td>${a[0]}</td>${on.map(({ s }) => `<td>${n1(s.ax[k])}</td>`).join("")}</tr>`).join("")}</tbody></table></div>` : ""}`;
+  $("compare").querySelectorAll("[data-cmp]").forEach((b) => b.onclick = () => {
+    const nr = +b.dataset.cmp, i = cmp.indexOf(nr), free = cmp.indexOf(null);
+    if (i >= 0) cmp[i] = null; else if (free >= 0) cmp[free] = nr; else return toast("Zet eerst een andere kraam uit.");
+    drawCompare(st);
+  });
+}
+// Eén kraam: dunne lijn per proever, dik het gemiddelde. Liggen de lijnen uit elkaar, dan zijn jullie het oneens.
+const shown = {};       // kraamnummer -> uitgelichte proever
+function drawStall(el, s) {
+  const pid = shown[s.nr], r = s.rs.find((x) => x.pid === pid), many = s.rs.length > 1;
+  el.innerHTML = radar([...(many ? s.rs.map((x) => ({ v: x.s, color: "#59627c", width: 1.2, op: .55 })) : []),
+      { v: s.ax, color: "#b0640c", width: 3, fill: true }, ...(r ? [{ v: r.s, color: "#22387f", width: 3 }] : [])],
+      (r ? r.s : s.ax.map(n1)), `Smaakprofiel van ${s.name}. ${r ? r.who + ": " + r.s.join(", ") : "Gemiddeld " + s.ax.map(n1).join(", ")}`)
+    + (many ? `<p class="dim mid">${r ? `Blauw en de getallen: ${esc(r.who)}. Bruin: gemiddelde.` : "Bruin en de getallen: gemiddelde. Dunne lijnen: de proevers."}</p>
+      <div class="chips">${s.rs.map((x) => chip(`data-who="${x.pid}"`, x.pid === pid, esc(x.who))).join("")}</div>` : "");
+  el.querySelectorAll("[data-who]").forEach((b) => b.onclick = () => { shown[s.nr] = b.dataset.who === pid ? null : b.dataset.who; drawStall(el, s); });
+}
+// Smaakverschil tussen twee proevers: gemiddeld aantal punten verschil over de vijf assen en het
+// eindcijfer (omgerekend, zodat ook daar 4 het grootste verschil is), alleen bij kramen die ze allebei proefden.
+function tasteGap(a, b) {
+  const d = [];
+  for (const x of a.r) { const y = b.r.find((r) => r.nr === x.nr); if (y) d.push(mean([...x.s.map((v, i) => Math.abs(v - y.s[i])), Math.abs(x.c - y.c) * 4 / 9])); }
+  return d.length ? { gap: mean(d), n: d.length } : null;
+}
+let tasteOf = null;
+function drawTaste(ps, me) {
+  if (!ps.some((p) => p.pid === tasteOf)) tasteOf = (ps.find((p) => me && p.pid === me.pid) || ps[0]).pid;
+  const a = ps.find((p) => p.pid === tasteOf);
+  const pairs = ps.flatMap((p, i) => ps.slice(i + 1).map((q) => ({ p, q, ...tasteGap(p, q) }))).filter((x) => x.n).sort((x, y) => x.gap - y.gap);
+  const l = pairs.filter((x) => x.p === a || x.q === a).map((x) => ({ ...x, p: x.p === a ? x.q : x.p }));
+  const lo = pairs[0], hi = pairs[pairs.length - 1], two = (x) => `<b>${esc(x.p.name)}</b> en <b>${esc(x.q.name)}</b> (${n1(x.gap)})`;
+  const differ = l.length > 1 && l[l.length - 1].gap > l[0].gap;
+  $("taste").innerHTML = `${pairs.length > 1 && hi.gap > lo.gap ? `<p>Meest dezelfde smaak: ${two(lo)}.<br>Minst dezelfde smaak: ${two(hi)}.</p>` : ""}
+    <label class="f" for="tasteof">Vergelijk met de smaak van</label><select id="tasteof">${ps.map((p) => `<option value="${p.pid}"${p === a ? " selected" : ""}>${esc(p.name)}</option>`).join("")}</select>
+    ${l.length ? `<ol class="taste">${l.map((x, i) => `<li><div class="row"><b class="grow">${esc(x.p.name)}</b><span>${n1(x.gap)} verschil</span></div>
+      <div class="bar"><i style="width:${x.gap / 4 * 100}%"></i></div><span class="dim">${differ && i === 0 ? "Lijkt het meest. " : differ && i === l.length - 1 ? "Lijkt het minst. " : ""}${plural(x.n, "kraam", "kramen")} samen geproefd</span></li>`).join("")}</ol>` : "<p>Nog geen kramen die jullie allebei proefden.</p>"}
+    <p class="dim">Het getal is het gemiddelde verschil per score. 0 is precies dezelfde smaak, 4 is het grootst mogelijke verschil. Het eindcijfer is omgerekend naar dezelfde schaal.</p>`;
+  $("tasteof").onchange = (e) => { tasteOf = e.target.value; drawTaste(ps, me); };
+}
+function talk(ps, st) {
+  const out = [], add = (t, b) => out.push(`<div class="card"><h3>${t}</h3><p>${b}</p></div>`), who = (r) => `${esc(r.who)} gaf een ${r.c}`;
+  const multi = st.filter((s) => s.rs.length > 1);
+  const row = [...multi].sort((a, b) => b.spread - a.spread)[0];
+  if (row && row.spread >= 2) {
+    const o = [...row.rs].sort((a, b) => a.c - b.c);
+    add("Grootste ruzie", `Over ${esc(row.name)} zijn jullie het niet eens: ${who(o[o.length - 1])}, ${who(o[0])}. Begin het napraten hier.`);
+  }
+  if (multi.length) {
+    const sd = AXES.map((_, i) => mean(multi.map((s) => { const v = s.rs.map((r) => r.s[i]), m = mean(v); return Math.sqrt(mean(v.map((x) => (x - m) ** 2))); })));
+    const top = sd.indexOf(Math.max(...sd));
+    if (sd[top] > 0) add("Smaken verschillen", `Jullie scores lopen het meest uiteen bij <b>${AXES[top][0].toLowerCase()}</b>.`);
+  }
+  if (st.length > 1) {
+    const lift = (s) => s.c - 2 * s.axm, [hi, next] = [...st].sort((a, b) => lift(b) - lift(a));
+    if (lift(hi) - lift(next) >= .3) add("Lekkerder dan op papier", `${esc(hi.name)} krijgt een ${n1(hi.c)} op gevoel. Vergeleken met de losse scores is dat hoger dan bij de andere kramen.`);
+  }
+  if (ps.length > 1) {
+    // Vergelijk per kraam met het gemiddelde, zodat een gemiste kraam niemand streng of mild maakt.
+    const by = Object.fromEntries(st.map((s) => [s.nr, s.c]));
+    const j = ps.map((p) => ({ n: p.name, d: mean(p.r.map((r) => r.c - by[r.nr])) })).sort((a, b) => a.d - b.d), a = j[0], z = j[j.length - 1];
+    if (z.d - a.d >= .5) add("De jury", `${esc(a.n)} is het strengst, ${esc(z.n)} het mildst.`);
+  }
+  return out.length ? "<h2>Om over na te praten</h2>" + out.join("") : "";
+}
+async function renderResult() {
+  const ps = persons(), st = stalls(ps), me = get("me");
+  const at = st.filter((s) => s.pos);
+  $("resmapwrap").hidden = !at.length;
+  if (!st.length) { $("result").innerHTML = `<div class="card"><h3>Nog geen scores</h3><p>Hier komt de ranglijst zodra er scores zijn.</p></div>`; $("result2").innerHTML = ""; return; }
+  const w = st[0], tie = st[1] && st[1].enough === w.enough && st[1].c === w.c;
+  const nrs = upTo(Math.min(99, Math.max(...st.map((s) => s.nr)) + 1));
+  const far = st.filter((s) => s.far.length);
+  $("result").innerHTML = `
+    <div class="card hero"><div>${ps.length > 1 ? "De lekkerste oliebol" : "Jouw lekkerste tot nu toe"}</div><h2>${esc(w.name)}</h2><div class="grade">${n1(w.c)}</div>
+      <div>${plural(ps.length, "proever", "proevers")}, ${plural(st.length, "kraam", "kramen")}${tie ? `. Zelfde cijfer als ${esc(st[1].name)}, de losse scores gaven de doorslag` : ""}</div></div>
+    ${far.length ? `<div class="card"><h3>Klopt het kraamnummer?</h3>${far.map((s) => `<p>Kraam ${s.nr}: de plek van ${s.far.map(esc).join(" en ")} ligt ver van die van de anderen.</p>`).join("")}<p class="dim">Je kunt het nummer verbeteren onder Alle scores bij die kraam.</p></div>` : ""}
+    <h2>Ranglijst</h2><div class="card">${st.map((s, i) => `<div class="rank"><div class="row"><b>${s.enough ? i + 1 + "." : "–"}</b><div class="grow"><b>${esc(s.name)}</b>
+        ${s.rs.length < ps.length ? `<div class="dim">${s.rs.length} van ${ps.length} proefden${s.enough ? "" : ", te weinig voor een plek"}</div>` : ""}</div><span class="grade">${n1(s.c)}</span></div>
+      <div class="strip" role="img" aria-label="Cijfers: ${s.rs.map((r) => esc(r.who) + " " + r.c).join(", ")}">${upTo(10).map((k) =>
+        `<div>${s.rs.filter((r) => r.c === k).map((r) => `<i title="${esc(r.who)}: ${r.c}"></i>`).join("")}</div>`).join("")}<u style="left:${(s.c - .5) * 10}%"></u></div></div>`).join("")}
+      <div class="ticks" aria-hidden="true">${upTo(10).map((k) => `<span>${k}</span>`).join("")}</div>
+      <p class="dim">Elke stip is het cijfer van één proever. Het streepje is het gemiddelde.</p></div>
+    <div class="card"><h3>Laat het de groep zien</h3><p>Iedereen die de link opent, ziet deze uitslag.</p><button class="main" id="sendres" disabled>Deel de uitslag</button>
+      <p class="mid"><button class="link" id="copyres" disabled>Kopieer als tekst</button></p></div>`;
+  const open = new Set([...document.querySelectorAll("details[data-k][open]")].map((d) => d.dataset.k));
+  $("result2").innerHTML = (st.length > 1 ? `<h2>Kramen vergelijken</h2><div class="card" id="compare"></div>` : "")
+    + (ps.length > 1 ? `<h2>Wie heeft dezelfde smaak?</h2><div class="card" id="taste"></div>` : "") + talk(ps, st) + `<h2>Smaakprofiel per kraam</h2>` + st.map((s) => `<div class="card"><div class="row" style="flex-wrap:nowrap"><h3 class="grow">${s.nr}. ${esc(s.name)}</h3><span class="grade">${n1(s.c)}</span></div>
+      <div data-stall="${s.nr}"></div><ul class="quotes">${s.rs.filter((r) => r.zin).map((r) => `<li><q>${esc(r.zin)}</q> <span class="dim">${esc(r.who)}</span></li>`).join("")}</ul>
+      <details data-k="${s.nr}"${open.has(String(s.nr)) ? " open" : ""}><summary>Alle scores</summary><div class="scroll"><table><thead><tr><th>Proever</th>${AXES.map((a) => `<th>${a[0]}</th>`).join("")}<th>Cijfer</th><th>Kraam</th></tr></thead><tbody>
+      ${s.rs.map((r) => `<tr><td>${esc(r.who)}</td>${r.s.map((v) => `<td>${v}</td>`).join("")}<td><b>${r.c}</b></td><td><select data-move="${r.id}" aria-label="Kraamnummer van ${esc(r.who)}">${nrs.map((n) => `<option${n === s.nr ? " selected" : ""}>${n}</option>`).join("")}</select></td></tr>`).join("")}
+      </tbody></table></div></details></div>`).join("")
+    + `<h2>Proevers</h2><div class="card"><ul class="people">${ps.map((p) => `<li><span>${esc(p.name)} <span class="dim">${plural(p.r.length, "kraam", "kramen")}</span></span>${me && p.pid === me.pid ? "" : `<button class="link" data-rm="${p.pid}" aria-label="${esc(p.name)} weghalen">Weghalen</button>`}</li>`).join("")}</ul></div>`;
+  if (st.length > 1) drawCompare(st);
+  if (ps.length > 1) drawTaste(ps, me);
+  st.forEach((s) => drawStall($("result2").querySelector(`[data-stall="${s.nr}"]`), s));
+  $("result2").querySelectorAll("[data-move]").forEach((el) => el.onchange = () => { move(el.dataset.move, +el.value); toast(`Verplaatst naar kraam ${el.value}.`); renderResult(); });
+  $("result2").querySelectorAll("[data-rm]").forEach((el) => el.onclick = () => {
+    if (!confirm("Deze proever uit de uitslag halen?")) return;
+    const g = get("group", {}); delete g[el.dataset.rm]; put("group", g); renderResult();
+  });
+  if (at.length && (rmap ??= makeMap("resmap"))) {
+    rmap.invalidateSize(); if (rlayer) rlayer.remove(); rlayer = L.layerGroup().addTo(rmap);
+    // Slechtste eerst toevoegen en de winnaar bovenop, voor kramen die vlak naast elkaar staan.
+    at.forEach((s, i) => L.marker([s.pos.lat, s.pos.lon], { icon: pin(s.nr, s === w), zIndexOffset: -i * 100, title: s.name })
+      .bindPopup(`<b>${esc(s.name)}</b><br>Gemiddeld ${n1(s.c)}`).addTo(rlayer));
+    rmap.fitBounds(L.latLngBounds(at.map((s) => [s.pos.lat, s.pos.lon])).pad(0.2), { maxZoom: 17 });
+  }
+  const podium = st.filter((s) => s.enough).slice(0, 3).map((s, i) => `${["🥇", "🥈", "🥉"][i]} ${s.name}: ${n1(s.c)}`).join("\n");
+  wireShare("sendres", "copyres", `Uitslag oliebollenproeverij\n${podium}\nAlles bekijken:`, await makeLink("g", rawPersons(), get("moves", {})));
+}
+$("addpaste").onclick = async () => {
+  const r = await receive($("paste").value);
+  if (r.any && !r.bad) $("paste").value = "";
+  toast(receivedText(r)); renderResult();
+};
+
+// ── Navigatie ───────────────────────────────────────────────────────────────
+let tab = "proef", toastTimer;
+function toast(t) { $("toast").textContent = t; $("toast").hidden = false; clearTimeout(toastTimer); toastTimer = setTimeout(() => { $("toast").hidden = true; }, 5000); }
+function go(t, keepScroll) {
+  tab = t; const me = get("me"), needName = !me && t !== "uitslag";
+  if (t !== "proef") stopGPS();
+  $("t-name").hidden = !needName; $("nav").hidden = false; $("who").hidden = !me; if (me) $("who").textContent = me.name;
+  for (const k of ["proef", "mijn", "uitslag"]) $("t-" + k).hidden = needName || k !== t;
+  document.querySelectorAll("nav button").forEach((b) => b.dataset.tab === t ? b.setAttribute("aria-current", "page") : b.removeAttribute("aria-current"));
+  if (!keepScroll) scrollTo(0, 0);
+  if (needName) return;
+  if (t === "proef") { draft = get("draft") || freshDraft(); fillForm(); showFormMap(true); }
+  if (t === "mijn") renderMine();
+  if (t === "uitslag") renderResult();
+}
+document.querySelectorAll("nav button").forEach((b) => b.onclick = () => go(b.dataset.tab));
+$("nameform").addEventListener("submit", (e) => {
+  e.preventDefault(); const name = $("name").value.trim(); if (!name) return;
+  put("me", { pid: newId(), name, ts: Date.now(), r: [] }); $("rules").open = true; go("proef");
+});
+$("who").onclick = () => { const n = (prompt("Je naam:", get("me").name) || "").trim().slice(0, 20); if (n) { changeMe((me) => { me.name = n; }); go(tab, true); } };
+// Een ander tabblad kan scores hebben toegevoegd (elke link opent een nieuw tabblad).
+addEventListener("storage", (e) => { if (tab !== "proef" && ["ob-me", "ob-group", "ob-moves"].includes(e.key)) go(tab, true); });
+document.addEventListener("visibilitychange", () => { if (document.hidden) stopGPS(); });
+async function openHash() {
+  if (!location.hash.startsWith("#d=")) return false;
+  const r = await receive(location.hash);
+  history.replaceState(null, "", location.href.split("#")[0]);
+  toast(receivedText(r)); go("uitslag"); return true;
+}
+addEventListener("hashchange", openHash);
+openHash().then((done) => { if (!done) go("proef"); });
+</script>
+</body>
+</html>
