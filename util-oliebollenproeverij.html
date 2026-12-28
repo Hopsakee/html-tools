@@ -12,7 +12,7 @@
 
   Datamodel
     persoon = { pid, name, ts, r: [beoordeling] }     ts = laatste wijziging van deze persoon
-    beoordeling = { id, nr, kraam, lat, lon, s: [5 × 1..5], c: 1..10, zin }
+    beoordeling = { id, nr, kraam, lat, lon, s: [5 × 1..5], c: 1..5 (nog een halve?), zin }
     Het kraamnummer (nr) koppelt de beoordelingen van verschillende telefoons aan elkaar.
   Opslag (localStorage): ob-me (persoon), ob-group (ontvangen personen), ob-moves (correcties van
   kraamnummers), ob-draft (half ingevuld formulier). Steeds vers gelezen, nooit in het geheugen
@@ -71,16 +71,17 @@
   nav button[aria-current=page] { color:var(--blue); border-top-color:var(--blue); }
   #toast { pointer-events:none; position:fixed; left:1rem; right:1rem; bottom:calc(5rem + env(safe-area-inset-bottom)); max-width:32rem; margin:auto;
     background:var(--ink); color:#fff; padding:.8rem 1rem; border-radius:10px; z-index:1100; }
-  .grade { font-size:1.5rem; font-weight:800; font-variant-numeric:tabular-nums; }
+  .grade { white-space:nowrap; font-size:1.5rem; font-weight:800; font-variant-numeric:tabular-nums; }
+  .grade small { font-size:.9rem; font-weight:600; }
   .hero { background:var(--blue); color:#fff; border:0; } .hero .grade { font-size:3rem; line-height:1.1; }
   .hero h2 { margin:.1rem 0; font-size:1.5rem; }
   .rank { border-top:1px solid var(--line); padding:.7rem 0 .5rem; } .rank:first-of-type { border:0; }
   .rank .row { flex-wrap:nowrap; align-items:baseline; }
-  .strip { display:grid; grid-template-columns:repeat(10,1fr); align-items:end; border-bottom:1px solid #9aa4bd; min-height:14px; position:relative; margin-top:.3rem; }
+  .strip { display:grid; grid-template-columns:repeat(5,1fr); align-items:end; border-bottom:1px solid #9aa4bd; min-height:14px; position:relative; margin-top:.3rem; }
   .strip div { display:flex; flex-direction:column; align-items:center; gap:2px; padding-bottom:2px; }
   .strip i { width:10px; height:10px; border-radius:50%; background:var(--bol); }
   .strip u { position:absolute; bottom:-5px; width:3px; height:10px; margin-left:-1.5px; background:var(--ink); border-radius:2px; }
-  .ticks { display:grid; grid-template-columns:repeat(10,1fr); text-align:center; font-size:.75rem; color:var(--dim); margin-top:4px; }
+  .ticks { display:grid; grid-template-columns:repeat(5,1fr); text-align:center; font-size:.75rem; color:var(--dim); margin-top:4px; }
   svg.radar { display:block; width:100%; max-width:300px; margin:.3rem auto; }
   svg.radar text { font-size:11.5px; fill:var(--ink); }
   .chips { display:flex; flex-wrap:wrap; gap:.4rem; margin:.5rem 0; }
@@ -144,9 +145,9 @@
         <div id="axes"></div>
       </div>
       <div class="card">
-        <fieldset id="f-c" style="margin-top:0"><legend>Eindcijfer</legend>
-          <p class="dim" style="margin-top:0">Puur op gevoel. Het hoeft niet te kloppen met wat je hierboven gaf.</p>
-          <div class="opts" id="cijfers"></div></fieldset>
+        <fieldset id="f-c" style="margin-top:0"><legend>Zou je hier nog een halve van nemen?</legend>
+          <p class="dim" style="margin-top:0">Puur op gevoel. Hiermee maken we de ranglijst.</p>
+          <div id="halve"></div></fieldset>
         <label class="f" for="zin">Deze oliebol in één zin</label>
         <textarea id="zin" rows="2" maxlength="140" placeholder="Smaakt naar kermis in de regen"></textarea>
       </div>
@@ -219,7 +220,7 @@ function unpack(a) {      // invoer van buiten: alles controleren
     const loc = x[3] != null && x[4] != null;
     return { id: str(x[0], 12), nr: int(x[1], 1, 99), kraam: str(x[2], 40),
       lat: loc ? int(x[3], -90e5, 90e5) / 1e5 : null, lon: loc ? int(x[4], -180e5, 180e5) / 1e5 : null,
-      s: s.map((v) => int(v, 1, 5)), c: int(x[6], 1, 10), zin: str(x[7], 140) };
+      s: s.map((v) => int(v, 1, 5)), c: int(x[6], 1, 5), zin: str(x[7], 140) };
   });
   const pid = str(a[0], 12), name = str(a[1], 20);
   if (!/^[a-z0-9]+$/.test(pid) || !name || r.some((x) => !/^[a-z0-9]+$/.test(x.id))) throw new Error("persoon");
@@ -374,11 +375,11 @@ function gpsFail(t) { $("locmsg").className = "err"; $("locmsg").textContent = t
 
 // ── Formulier ───────────────────────────────────────────────────────────────
 let draft, askedNoLoc = false;
-const opts = (name, n) => upTo(n).map((v) =>
-  `<label><input type="radio" name="${name}" value="${v}"><span>${v}</span></label>`).join("");
-$("axes").innerHTML = AXES.map(([t, lo, hi], i) => `<fieldset id="f-s${i}"><legend>${t}</legend><div class="opts">${opts("s" + i, 5)}</div>
-  <div class="ends"><span>1: ${lo}</span><span>5: ${hi}</span></div></fieldset>`).join("");
-$("cijfers").innerHTML = opts("c", 10);
+const scale = (name, lo, hi) => `<div class="opts">${upTo(5).map((v) =>
+  `<label><input type="radio" name="${name}" value="${v}"><span>${v}</span></label>`).join("")}</div>
+  <div class="ends"><span>1: ${lo}</span><span>5: ${hi}</span></div>`;
+$("axes").innerHTML = AXES.map(([t, lo, hi], i) => `<fieldset id="f-s${i}"><legend>${t}</legend>${scale("s" + i, lo, hi)}</fieldset>`).join("");
+$("halve").innerHTML = scale("c", "nee", "geef me de schaal");
 
 const freshDraft = () => ({ edit: null, nr: Math.min(99, Math.max(0, ...get("me").r.map((r) => r.nr)) + 1),
   kraam: "", lat: null, lon: null, acc: null, s: [0, 0, 0, 0, 0], c: 0, zin: "" });
@@ -421,7 +422,7 @@ $("form").addEventListener("submit", (e) => {
   const { edit, ...r } = draft; r.id = edit || newId(); r.kraam = r.kraam.trim(); r.zin = r.zin.trim();
   changeMe((me) => { me.r = me.r.filter((x) => x.id !== r.id).concat(r).sort((a, b) => a.nr - b.nr); });
   setDraft(freshDraft());
-  toast(`Kraam ${r.nr} is bewaard.`); go("mijn");
+  toast(edit ? `Kraam ${r.nr} is aangepast. Al verstuurd? Verstuur je scores dan opnieuw.` : `Kraam ${r.nr} is bewaard.`); go("mijn");
 });
 
 // ── Mijn bollen ─────────────────────────────────────────────────────────────
@@ -429,7 +430,7 @@ async function renderMine() {
   const me = get("me");
   const list = me.r.map((r) => `<div class="card"><div class="row" style="flex-wrap:nowrap"><div class="grow"><h3>${r.nr}. ${esc(r.kraam || "Kraam " + r.nr)}</h3>
     ${r.zin ? `<p><q>${esc(r.zin)}</q></p>` : ""}<p class="dim">${AXES.map((a, i) => `${a[0]} ${r.s[i]}`).join(" · ")}${r.lat == null ? " · geen plek" : ""}</p></div>
-    <div class="grade">${r.c}</div></div><button class="link" data-edit="${r.id}">Aanpassen</button><button class="link" data-del="${r.id}">Verwijderen</button></div>`).join("");
+    <div class="grade">${r.c}<small> van 5</small></div></div><button class="link" data-edit="${r.id}">Aanpassen</button><button class="link" data-del="${r.id}">Verwijderen</button></div>`).join("");
   $("mine").innerHTML = (storageOk ? "" : `<p class="err">Deze browser bewaart niets, bijvoorbeeld door een privévenster. Verstuur je scores voor je de pagina sluit.</p>`)
     + (me.r.length ? `<h2>${plural(me.r.length, "oliebol", "oliebollen")} geproefd</h2>${list}
       <div class="card"><h3>Klaar met proeven?</h3><p>Stuur je scores naar degene die alles samenvoegt. Heb je later iets veranderd? Stuur ze dan gewoon nog een keer.</p>
@@ -513,11 +514,14 @@ function drawStall(el, s) {
       <div class="chips">${s.rs.map((x) => chip(`data-who="${x.pid}"`, x.pid === pid, esc(x.who))).join("")}</div>` : "");
   el.querySelectorAll("[data-who]").forEach((b) => b.onclick = () => { shown[s.nr] = b.dataset.who === pid ? null : b.dataset.who; drawStall(el, s); });
 }
-// Smaakverschil tussen twee proevers: gemiddeld aantal punten verschil over de vijf assen en het
-// eindcijfer (omgerekend, zodat ook daar 4 het grootste verschil is), alleen bij kramen die ze allebei proefden.
+// Smaakverschil tussen twee proevers: gemiddeld aantal punten verschil over de vijf assen en
+// "nog een halve?", alleen bij kramen die ze allebei proefden.
 function tasteGap(a, b) {
-  const d = [];
-  for (const x of a.r) { const y = b.r.find((r) => r.nr === x.nr); if (y) d.push(mean([...x.s.map((v, i) => Math.abs(v - y.s[i])), Math.abs(x.c - y.c) * 4 / 9])); }
+  const all = (r) => [...r.s, r.c], d = [];
+  for (const x of a.r) {
+    const y = b.r.find((r) => r.nr === x.nr); if (!y) continue;
+    const ys = all(y); d.push(mean(all(x).map((v, i) => Math.abs(v - ys[i]))));
+  }
   return d.length ? { gap: mean(d), n: d.length } : null;
 }
 let tasteOf = null;
@@ -532,7 +536,7 @@ function drawTaste(ps, me) {
     <label class="f" for="tasteof">Vergelijk met de smaak van</label><select id="tasteof">${ps.map((p) => `<option value="${p.pid}"${p === a ? " selected" : ""}>${esc(p.name)}</option>`).join("")}</select>
     ${l.length ? `<ol class="taste">${l.map((x, i) => `<li><div class="row"><b class="grow">${esc(x.p.name)}</b><span>${n1(x.gap)} verschil</span></div>
       <div class="bar"><i style="width:${x.gap / 4 * 100}%"></i></div><span class="dim">${differ && i === 0 ? "Lijkt het meest. " : differ && i === l.length - 1 ? "Lijkt het minst. " : ""}${plural(x.n, "kraam", "kramen")} samen geproefd</span></li>`).join("")}</ol>` : "<p>Nog geen kramen die jullie allebei proefden.</p>"}
-    <p class="dim">Het getal is het gemiddelde verschil per score. 0 is precies dezelfde smaak, 4 is het grootst mogelijke verschil. Het eindcijfer is omgerekend naar dezelfde schaal.</p>`;
+    <p class="dim">Het getal is het gemiddelde verschil per score. 0 is precies dezelfde smaak, 4 is het grootst mogelijke verschil.</p>`;
   $("tasteof").onchange = (e) => { tasteOf = e.target.value; drawTaste(ps, me); };
 }
 function talk(ps, st) {
@@ -549,14 +553,14 @@ function talk(ps, st) {
     if (sd[top] > 0) add("Smaken verschillen", `Jullie scores lopen het meest uiteen bij <b>${AXES[top][0].toLowerCase()}</b>.`);
   }
   if (st.length > 1) {
-    const lift = (s) => s.c - 2 * s.axm, [hi, next] = [...st].sort((a, b) => lift(b) - lift(a));
-    if (lift(hi) - lift(next) >= .3) add("Lekkerder dan op papier", `${esc(hi.name)} krijgt een ${n1(hi.c)} op gevoel. Vergeleken met de losse scores is dat hoger dan bij de andere kramen.`);
+    const lift = (s) => s.c - s.axm, [hi, next] = [...st].sort((a, b) => lift(b) - lift(a));
+    if (lift(hi) - lift(next) >= .2) add("Lekkerder dan op papier", `${esc(hi.name)} krijgt een ${n1(hi.c)} voor nog een halve. Vergeleken met de losse scores is dat hoger dan bij de andere kramen.`);
   }
   if (ps.length > 1) {
     // Vergelijk per kraam met het gemiddelde, zodat een gemiste kraam niemand streng of mild maakt.
     const by = Object.fromEntries(st.map((s) => [s.nr, s.c]));
     const j = ps.map((p) => ({ n: p.name, d: mean(p.r.map((r) => r.c - by[r.nr])) })).sort((a, b) => a.d - b.d), a = j[0], z = j[j.length - 1];
-    if (z.d - a.d >= .5) add("De jury", `${esc(a.n)} is het strengst, ${esc(z.n)} het mildst.`);
+    if (z.d - a.d >= .3) add("De jury", `${esc(a.n)} is het strengst, ${esc(z.n)} het mildst.`);
   }
   return out.length ? "<h2>Om over na te praten</h2>" + out.join("") : "";
 }
@@ -569,22 +573,22 @@ async function renderResult() {
   const nrs = upTo(Math.min(99, Math.max(...st.map((s) => s.nr)) + 1));
   const far = st.filter((s) => s.far.length);
   $("result").innerHTML = `
-    <div class="card hero"><div>${ps.length > 1 ? "De lekkerste oliebol" : "Jouw lekkerste tot nu toe"}</div><h2>${esc(w.name)}</h2><div class="grade">${n1(w.c)}</div>
-      <div>${plural(ps.length, "proever", "proevers")}, ${plural(st.length, "kraam", "kramen")}${tie ? `. Zelfde cijfer als ${esc(st[1].name)}, de losse scores gaven de doorslag` : ""}</div></div>
+    <div class="card hero"><div>${ps.length > 1 ? "De lekkerste oliebol" : "Jouw lekkerste tot nu toe"}</div><h2>${esc(w.name)}</h2><div class="grade">${n1(w.c)}<small> van 5</small></div>
+      <div>${plural(ps.length, "proever", "proevers")}, ${plural(st.length, "kraam", "kramen")}${tie ? `. Zelfde score als ${esc(st[1].name)}, de losse scores gaven de doorslag` : ""}</div></div>
     ${far.length ? `<div class="card"><h3>Klopt het kraamnummer?</h3>${far.map((s) => `<p>Kraam ${s.nr}: de plek van ${s.far.map(esc).join(" en ")} ligt ver van die van de anderen.</p>`).join("")}<p class="dim">Je kunt het nummer verbeteren onder Alle scores bij die kraam.</p></div>` : ""}
     <h2>Ranglijst</h2><div class="card">${st.map((s, i) => `<div class="rank"><div class="row"><b>${s.enough ? i + 1 + "." : "–"}</b><div class="grow"><b>${esc(s.name)}</b>
         ${s.rs.length < ps.length ? `<div class="dim">${s.rs.length} van ${ps.length} proefden${s.enough ? "" : ", te weinig voor een plek"}</div>` : ""}</div><span class="grade">${n1(s.c)}</span></div>
-      <div class="strip" role="img" aria-label="Cijfers: ${s.rs.map((r) => esc(r.who) + " " + r.c).join(", ")}">${upTo(10).map((k) =>
-        `<div>${s.rs.filter((r) => r.c === k).map((r) => `<i title="${esc(r.who)}: ${r.c}"></i>`).join("")}</div>`).join("")}<u style="left:${(s.c - .5) * 10}%"></u></div></div>`).join("")}
-      <div class="ticks" aria-hidden="true">${upTo(10).map((k) => `<span>${k}</span>`).join("")}</div>
-      <p class="dim">Elke stip is het cijfer van één proever. Het streepje is het gemiddelde.</p></div>
+      <div class="strip" role="img" aria-label="Nog een halve: ${s.rs.map((r) => esc(r.who) + " " + r.c).join(", ")}">${upTo(5).map((k) =>
+        `<div>${s.rs.filter((r) => r.c === k).map((r) => `<i title="${esc(r.who)}: ${r.c}"></i>`).join("")}</div>`).join("")}<u style="left:${(s.c - .5) * 20}%"></u></div></div>`).join("")}
+      <div class="ticks" aria-hidden="true">${upTo(5).map((k) => `<span>${k}</span>`).join("")}</div>
+      <p class="dim">Zou je hier nog een halve van nemen? 1 is nee, 5 is geef me de schaal. Elke stip is één proever, het streepje is het gemiddelde.</p></div>
     <div class="card"><h3>Laat het de groep zien</h3><p>Iedereen die de link opent, ziet deze uitslag.</p><button class="main" id="sendres" disabled>Deel de uitslag</button>
       <p class="mid"><button class="link" id="copyres" disabled>Kopieer als tekst</button></p></div>`;
   const open = new Set([...document.querySelectorAll("details[data-k][open]")].map((d) => d.dataset.k));
   $("result2").innerHTML = (st.length > 1 ? `<h2>Kramen vergelijken</h2><div class="card" id="compare"></div>` : "")
     + (ps.length > 1 ? `<h2>Wie heeft dezelfde smaak?</h2><div class="card" id="taste"></div>` : "") + talk(ps, st) + `<h2>Smaakprofiel per kraam</h2>` + st.map((s) => `<div class="card"><div class="row" style="flex-wrap:nowrap"><h3 class="grow">${s.nr}. ${esc(s.name)}</h3><span class="grade">${n1(s.c)}</span></div>
       <div data-stall="${s.nr}"></div><ul class="quotes">${s.rs.filter((r) => r.zin).map((r) => `<li><q>${esc(r.zin)}</q> <span class="dim">${esc(r.who)}</span></li>`).join("")}</ul>
-      <details data-k="${s.nr}"${open.has(String(s.nr)) ? " open" : ""}><summary>Alle scores</summary><div class="scroll"><table><thead><tr><th>Proever</th>${AXES.map((a) => `<th>${a[0]}</th>`).join("")}<th>Cijfer</th><th>Kraam</th></tr></thead><tbody>
+      <details data-k="${s.nr}"${open.has(String(s.nr)) ? " open" : ""}><summary>Alle scores</summary><div class="scroll"><table><thead><tr><th>Proever</th>${AXES.map((a) => `<th>${a[0]}</th>`).join("")}<th>Nog een halve</th><th>Kraam</th></tr></thead><tbody>
       ${s.rs.map((r) => `<tr><td>${esc(r.who)}</td>${r.s.map((v) => `<td>${v}</td>`).join("")}<td><b>${r.c}</b></td><td><select data-move="${r.id}" aria-label="Kraamnummer van ${esc(r.who)}">${nrs.map((n) => `<option${n === s.nr ? " selected" : ""}>${n}</option>`).join("")}</select></td></tr>`).join("")}
       </tbody></table></div></details></div>`).join("")
     + `<h2>Proevers</h2><div class="card"><ul class="people">${ps.map((p) => `<li><span>${esc(p.name)} <span class="dim">${plural(p.r.length, "kraam", "kramen")}</span></span>${me && p.pid === me.pid ? "" : `<button class="link" data-rm="${p.pid}" aria-label="${esc(p.name)} weghalen">Weghalen</button>`}</li>`).join("")}</ul></div>`;
@@ -604,7 +608,7 @@ async function renderResult() {
     rmap.fitBounds(L.latLngBounds(at.map((s) => [s.pos.lat, s.pos.lon])).pad(0.2), { maxZoom: 17 });
   }
   const podium = st.filter((s) => s.enough).slice(0, 3).map((s, i) => `${["🥇", "🥈", "🥉"][i]} ${s.name}: ${n1(s.c)}`).join("\n");
-  wireShare("sendres", "copyres", `Uitslag oliebollenproeverij\n${podium}\nAlles bekijken:`, await makeLink("g", rawPersons(), get("moves", {})));
+  wireShare("sendres", "copyres", `Uitslag oliebollenproeverij (van 1 tot 5)\n${podium}\nAlles bekijken:`, await makeLink("g", rawPersons(), get("moves", {})));
 }
 $("addpaste").onclick = async () => {
   const r = await receive($("paste").value);
